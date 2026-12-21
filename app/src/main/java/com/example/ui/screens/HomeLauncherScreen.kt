@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -44,15 +45,26 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +84,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -97,6 +110,7 @@ import com.example.ui.components.wallpaperUsesLightForeground
 import com.example.ui.theme.PlusJakartaSansFontFamily
 import com.example.ui.theme.PolarizCyan
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -112,10 +126,11 @@ private data class ActiveDrag(
     val isOverRemove: Boolean,
 )
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun HomeLauncherScreen(
     uiState: LauncherUiState,
+    homePressSignal: Int = 0,
     onLaunchApp: (InstalledApp) -> Unit,
     onTogglePin: (InstalledApp) -> Unit,
     onOpenAppInfo: (String) -> Unit,
@@ -124,6 +139,8 @@ fun HomeLauncherScreen(
     onPlaceShortcut: (InstalledApp, Int, Int, Int, HomeShortcut?) -> Unit,
     onAddAppToHome: (InstalledApp, Int) -> Unit,
     onRemoveShortcut: (HomeShortcut, String?) -> Unit,
+    onAddHomePage: () -> Int,
+    onRemoveHomePage: (Int) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onOpenSettings: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -132,10 +149,14 @@ fun HomeLauncherScreen(
     val lightFg = remember(config) { wallpaperUsesLightForeground(config) }
     val accent = remember(config.accentHex) { parseHexColor(config.accentHex) }
     val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
+    val scope = rememberCoroutineScope()
 
     var showAppMenu by remember { mutableStateOf(false) }
     var actionApp by remember { mutableStateOf<InstalledApp?>(null) }
     var activeDrag by remember { mutableStateOf<ActiveDrag?>(null) }
+    var showPageOptionsSheet by remember { mutableStateOf(false) }
+    var confirmRemovePageIndex by remember { mutableStateOf<Int?>(null) }
 
     var rootPosition by remember { mutableStateOf(Offset.Zero) }
     var rootWidthPx by remember { mutableStateOf(0f) }
@@ -144,9 +165,31 @@ fun HomeLauncherScreen(
 
     val cols = config.gridColumns.coerceIn(4, 5)
     val maxShortcutPage = config.homeShortcuts.maxOfOrNull { it.page } ?: 0
-    // Always keep at least 2 pages so the user can swipe right to place apps; allow one blank page ahead
-    val pageCount = (maxShortcutPage + 2).coerceIn(2, 6)
+    val basePageCount = maxOf(config.homePageCount, maxShortcutPage + 1)
+        .coerceIn(1, LauncherViewModel.MAX_HOME_PAGES)
+    // Expose one trailing drop page only while actively dragging so users can create pages by dragging right
+    val pageCount = if (activeDrag != null && basePageCount < LauncherViewModel.MAX_HOME_PAGES) {
+        basePageCount + 1
+    } else {
+        basePageCount
+    }
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { pageCount })
+
+    fun requestRemovePage(pageIndex: Int) {
+        if (pageIndex <= 0 || basePageCount <= 1) return
+        val hasApps = config.homeShortcuts.any { it.page == pageIndex }
+        if (hasApps) {
+            confirmRemovePageIndex = pageIndex
+        } else {
+            scope.launch {
+                val target = (pageIndex - 1).coerceAtLeast(0)
+                if (pagerState.currentPage == pageIndex) {
+                    pagerState.animateScrollToPage(target)
+                }
+                onRemoveHomePage(pageIndex)
+            }
+        }
+    }
 
     val isDraggingFromMenu = activeDrag != null && activeDrag?.sourceShortcut == null
 
@@ -270,6 +313,24 @@ fun HomeLauncherScreen(
         label = "home_content_alpha",
     )
 
+    LaunchedEffect(homePressSignal) {
+        if (homePressSignal > 0) {
+            val wasMenuOrOverlayOpen = showAppMenu || actionApp != null || showPageOptionsSheet || confirmRemovePageIndex != null
+            focusManager.clearFocus()
+            showAppMenu = false
+            actionApp = null
+            showPageOptionsSheet = false
+            confirmRemovePageIndex = null
+            activeDrag = null
+            if (uiState.searchQuery.isNotEmpty()) {
+                onSearchQueryChange("")
+            }
+            if (!wasMenuOrOverlayOpen && pagerState.currentPage != 0) {
+                pagerState.animateScrollToPage(0)
+            }
+        }
+    }
+
     BackHandler(enabled = showAppMenu) {
         showAppMenu = false
         onSearchQueryChange("")
@@ -327,12 +388,13 @@ fun HomeLauncherScreen(
                 .padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // Top "Remove from Home" drop zone while dragging an existing Home shortcut
+            // Top-right "Remove from Home" drop zone while dragging an existing Home shortcut
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp),
-                contentAlignment = Alignment.Center,
+                    .height(52.dp)
+                    .padding(end = 4.dp),
+                contentAlignment = Alignment.CenterEnd,
             ) {
                 val showRemovePill = activeDrag?.sourceShortcut != null
                 androidx.compose.animation.AnimatedVisibility(
@@ -434,21 +496,20 @@ fun HomeLauncherScreen(
                             onEndDrag = ::finishDrag,
                         )
 
-                        // Subtle onboarding hint on empty extra pages when not dragging
+                        // Subtle onboarding hint + Remove page action on empty extra pages
                         if (page > 0 && pageShortcuts.isEmpty() && activeDrag == null) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.Center)
                                     .clip(RoundedCornerShape(24.dp))
-                                    .background(Color(0xFF142D4E).copy(alpha = 0.42f))
+                                    .background(Color(0xFF142D4E).copy(alpha = 0.44f))
                                     .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(24.dp))
-                                    .padding(horizontal = 24.dp, vertical = 18.dp)
-                                    .clickable { showAppMenu = true },
+                                    .padding(horizontal = 24.dp, vertical = 18.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Text(
                                         text = stringResource(R.string.home_empty_page_hint),
@@ -465,6 +526,33 @@ fun HomeLauncherScreen(
                                         color = Color.White.copy(alpha = 0.78f),
                                         textAlign = TextAlign.Center,
                                     )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Row(
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White.copy(alpha = 0.16f))
+                                            .border(1.dp, Color.White.copy(alpha = 0.36f), CircleShape)
+                                            .clickable { requestRemovePage(page) }
+                                            .padding(horizontal = 18.dp, vertical = 10.dp)
+                                            .testTag("home_remove_page_button_$page"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.DeleteOutline,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.home_remove_page),
+                                            fontFamily = PlusJakartaSansFontFamily,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -472,12 +560,15 @@ fun HomeLauncherScreen(
                 }
             }
 
-            // Subtle multi-page dot indicators + pull-up trigger
+            // Subtle multi-page dot indicators + tap for App Menu / long-press for Page Options
             Row(
                 modifier = Modifier
                     .height(48.dp)
                     .clip(CircleShape)
-                    .clickable { showAppMenu = true }
+                    .combinedClickable(
+                        onClick = { showAppMenu = true },
+                        onLongClick = { showPageOptionsSheet = true },
+                    )
                     .padding(horizontal = 18.dp)
                     .testTag("home_pull_menu_trigger"),
                 verticalAlignment = Alignment.CenterVertically,
@@ -614,6 +705,116 @@ fun HomeLauncherScreen(
             onShare = { onShareApp(selected) },
             onUninstall = { onUninstallApp(selected) },
             onOpenAppInfo = { onOpenAppInfo(selected.packageName) },
+        )
+    }
+
+    // Long-press page indicator options (Add / Remove Home page)
+    if (showPageOptionsSheet) {
+        val currentPage = pagerState.currentPage
+        ModalBottomSheet(
+            onDismissRequest = { showPageOptionsSheet = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 24.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.home_page_options_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                if (basePageCount < LauncherViewModel.MAX_HOME_PAGES) {
+                    ListItem(
+                        headlineContent = { Text(stringResource(R.string.home_add_page)) },
+                        leadingContent = { Icon(Icons.Outlined.Add, contentDescription = null) },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier
+                            .clickable {
+                                showPageOptionsSheet = false
+                                val newIdx = onAddHomePage()
+                                scope.launch {
+                                    pagerState.animateScrollToPage(newIdx)
+                                }
+                            }
+                            .testTag("home_page_action_add"),
+                    )
+                }
+                if (currentPage > 0 && basePageCount > 1) {
+                    ListItem(
+                        headlineContent = {
+                            Text(
+                                text = stringResource(R.string.home_remove_page),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        },
+                        leadingContent = {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                            )
+                        },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier
+                            .clickable {
+                                showPageOptionsSheet = false
+                                requestRemovePage(currentPage)
+                            }
+                            .testTag("home_page_action_remove"),
+                    )
+                }
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.studio_title)) },
+                    leadingContent = { Icon(Icons.Outlined.Tune, contentDescription = null) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier
+                        .clickable {
+                            showPageOptionsSheet = false
+                            onOpenSettings("studio")
+                        }
+                        .testTag("home_page_action_studio"),
+                )
+            }
+        }
+    }
+
+    val pendingRemovePage = confirmRemovePageIndex
+    if (pendingRemovePage != null) {
+        AlertDialog(
+            onDismissRequest = { confirmRemovePageIndex = null },
+            title = { Text(stringResource(R.string.home_remove_page_confirm_title, pendingRemovePage + 1)) },
+            text = { Text(stringResource(R.string.home_remove_page_confirm_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmRemovePageIndex = null
+                        scope.launch {
+                            val target = (pendingRemovePage - 1).coerceAtLeast(0)
+                            if (pagerState.currentPage == pendingRemovePage) {
+                                pagerState.animateScrollToPage(target)
+                            }
+                            onRemoveHomePage(pendingRemovePage)
+                        }
+                    },
+                    modifier = Modifier.testTag("home_remove_page_confirm"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.home_drop_remove),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { confirmRemovePageIndex = null },
+                    modifier = Modifier.testTag("home_remove_page_cancel"),
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
         )
     }
 }
@@ -847,9 +1048,9 @@ private fun HomeFloatingDock(
     if (dockApps.isEmpty()) return
 
     val dockShape = when (config.dockStyle) {
-        DockStyle.FLOATING_PILL -> RoundedCornerShape(30.dp)
-        DockStyle.FROSTED_BAR -> RoundedCornerShape(22.dp)
-        DockStyle.MINIMAL -> RoundedCornerShape(18.dp)
+        DockStyle.FLOATING_PILL -> RoundedCornerShape(24.dp)
+        DockStyle.FROSTED_BAR -> RoundedCornerShape(18.dp)
+        DockStyle.MINIMAL -> RoundedCornerShape(14.dp)
     }
     val dockBgBrush = when (config.dockStyle) {
         DockStyle.MINIMAL -> SolidColor(Color.Transparent)
@@ -909,12 +1110,12 @@ private fun HomeFloatingDock(
                     Modifier
                 },
             )
-            .padding(horizontal = 10.dp, vertical = 12.dp)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
             .testTag("home_floating_dock"),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        dockApps.forEachIndexed { index, app ->
+        dockApps.forEach { app ->
             val interactionSource = remember { MutableInteractionSource() }
             val pressed by interactionSource.collectIsPressedAsState()
             val pressScale by animateFloatAsState(
@@ -926,41 +1127,31 @@ private fun HomeFloatingDock(
                 label = "dock_press_scale",
             )
 
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .weight(1f)
+                    .heightIn(min = 48.dp)
                     .graphicsLayer {
                         scaleX = pressScale
                         scaleY = pressScale
                     }
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .combinedClickable(
                         interactionSource = interactionSource,
                         indication = null,
                         onClick = { onLaunchApp(app) },
                         onLongClick = { onLongPressApp(app) },
                     )
-                    .padding(vertical = 4.dp)
                     .testTag("dock_app_${app.packageName}"),
             ) {
                 ThemedAppIcon(
                     app = app,
                     config = config,
-                    iconSize = config.iconSizeDp.coerceIn(50f, 60f).dp,
+                    iconSize = (config.iconSizeDp - 16f).coerceIn(38f, 44f).dp,
                     lightForeground = lightFg,
                     showLabel = false,
                     polarizSpec = polarizIconMap[app.uniqueKey],
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Box(
-                    modifier = Modifier
-                        .size(4.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (index < 2) accent.copy(alpha = 0.92f)
-                            else Color.White.copy(alpha = 0.0f),
-                        ),
                 )
             }
         }

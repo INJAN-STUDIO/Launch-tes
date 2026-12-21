@@ -196,6 +196,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 preset = preset,
                 existingPinned = current.pinnedPackages,
                 existingHomeShortcuts = current.homeShortcuts,
+                existingHomePageCount = current.homePageCount,
             )
         }
         _uiState.update { it.copy(previewPreset = null) }
@@ -364,11 +365,44 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     ),
                 )
             }
-            current.copy(homeShortcuts = mutable)
+            val maxUsedPage = maxOf(
+                current.homePageCount,
+                (mutable.maxOfOrNull { it.page } ?: 0) + 1,
+            ).coerceIn(1, MAX_HOME_PAGES)
+            current.copy(homeShortcuts = mutable, homePageCount = maxUsedPage)
         }
         if (sourceShortcut == null) {
             postFeedback("Placed ${app.label} on Home page ${safePage + 1}")
         }
+    }
+
+    fun addHomePage(): Int {
+        var newPageIndex = _uiState.value.config.homePageCount
+        updateConfig { current ->
+            val nextCount = (current.homePageCount + 1).coerceIn(1, MAX_HOME_PAGES)
+            newPageIndex = nextCount - 1
+            current.copy(homePageCount = nextCount)
+        }
+        return newPageIndex
+    }
+
+    fun removeHomePage(pageIndex: Int) {
+        if (pageIndex <= 0) return
+        val currentCount = _uiState.value.config.homePageCount
+        if (currentCount <= 1 || pageIndex >= currentCount) return
+        updateConfig { current ->
+            val shifted = current.homeShortcuts
+                .filterNot { it.page == pageIndex }
+                .map { shortcut ->
+                    if (shortcut.page > pageIndex) shortcut.copy(page = shortcut.page - 1)
+                    else shortcut
+                }
+            current.copy(
+                homeShortcuts = shifted,
+                homePageCount = (current.homePageCount - 1).coerceAtLeast(1),
+            )
+        }
+        postFeedback("Removed page ${pageIndex + 1}")
     }
 
     fun addAppToHomePage(app: InstalledApp, preferredPage: Int) {
@@ -426,6 +460,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     companion object {
         const val HOME_PAGE0_ROWS = 4
         const val HOME_EXTRA_ROWS = 6
+        const val MAX_HOME_PAGES = 6
     }
 
     fun applyCurrentWallpaperToSystem() {

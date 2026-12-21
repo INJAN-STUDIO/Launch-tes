@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -49,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -97,17 +99,30 @@ private val settingsTabs = listOf(
 )
 
 class MainActivity : ComponentActivity() {
+    private val homePressSignal = mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            PolarizAtelierApp()
+            PolarizAtelierApp(homePressSignal = homePressSignal.intValue)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val isHomeOrMain = intent.action == Intent.ACTION_MAIN &&
+            (intent.hasCategory(Intent.CATEGORY_HOME) || intent.hasCategory(Intent.CATEGORY_LAUNCHER))
+        if (isHomeOrMain) {
+            homePressSignal.intValue += 1
         }
     }
 }
 
 @Composable
 private fun PolarizAtelierApp(
+    homePressSignal: Int,
     viewModel: LauncherViewModel = viewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -117,6 +132,12 @@ private fun PolarizAtelierApp(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var activeRoute by remember { mutableStateOf(ROUTE_HOME) }
+
+    LaunchedEffect(homePressSignal) {
+        if (homePressSignal > 0 && activeRoute != ROUTE_HOME) {
+            activeRoute = ROUTE_HOME
+        }
+    }
 
     val homeRoleLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
@@ -171,6 +192,7 @@ private fun PolarizAtelierApp(
                     if (isHome) {
                         HomeLauncherScreen(
                             uiState = uiState,
+                            homePressSignal = homePressSignal,
                             onLaunchApp = viewModel::launchApp,
                             onTogglePin = viewModel::togglePinned,
                             onOpenAppInfo = viewModel::openAppInfo,
@@ -179,6 +201,8 @@ private fun PolarizAtelierApp(
                             onPlaceShortcut = viewModel::placeHomeShortcut,
                             onAddAppToHome = viewModel::addAppToHomePage,
                             onRemoveShortcut = viewModel::removeHomeShortcut,
+                            onAddHomePage = viewModel::addHomePage,
+                            onRemoveHomePage = viewModel::removeHomePage,
                             onSearchQueryChange = viewModel::updateSearchQuery,
                             onOpenSettings = { targetTab -> activeRoute = targetTab },
                         )

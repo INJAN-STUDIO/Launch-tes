@@ -22,6 +22,11 @@
     <string name="home_drop_remove">Remove</string>
     <string name="home_empty_page_hint">Swipe back or drag apps here</string>
     <string name="home_empty_page_sub">Hold and drag any app from the App Menu to place it on this page</string>
+    <string name="home_remove_page">Remove page</string>
+    <string name="home_add_page">Add Home page</string>
+    <string name="home_page_options_title">Home Screen Pages</string>
+    <string name="home_remove_page_confirm_title">Remove Page %1$d?</string>
+    <string name="home_remove_page_confirm_body">Apps placed on this page will be removed from Home. You can still find them in the App Menu.</string>
 
     <string name="themes_title">Global Theme</string>
     <string name="themes_subtitle">Curated Polariz &amp; minimal launcher packs</string>

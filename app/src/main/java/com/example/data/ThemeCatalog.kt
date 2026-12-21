@@ -192,6 +192,7 @@ object ThemeCatalog {
         preset: LauncherThemePreset,
         existingPinned: List<String>,
         existingHomeShortcuts: List<HomeShortcut> = emptyList(),
+        existingHomePageCount: Int = 2,
     ): LauncherConfig =
         LauncherConfig(
             activeThemeId = preset.id,
@@ -210,5 +211,6 @@ object ThemeCatalog {
             isDark = preset.isDark,
             pinnedPackages = existingPinned,
             homeShortcuts = existingHomeShortcuts,
+            homePageCount = existingHomePageCount.coerceIn(1, 6),
         )
 }

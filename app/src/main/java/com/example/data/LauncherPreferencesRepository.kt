@@ -35,6 +35,7 @@ class LauncherPreferencesRepository(private val context: Context) {
         val IS_DARK = booleanPreferencesKey("is_dark")
         val PINNED_PACKAGES = stringPreferencesKey("pinned_packages")
         val HOME_SHORTCUTS = stringPreferencesKey("home_shortcuts")
+        val HOME_PAGE_COUNT = intPreferencesKey("home_page_count")
     }
 
     val configFlow: Flow<LauncherConfig> = context.atelierDataStore.data
@@ -69,6 +70,7 @@ class LauncherPreferencesRepository(private val context: Context) {
                     ?.filter { it.isNotEmpty() }
                     ?: emptyList(),
                 homeShortcuts = decodeShortcuts(prefs[Keys.HOME_SHORTCUTS]),
+                homePageCount = (prefs[Keys.HOME_PAGE_COUNT] ?: 2).coerceIn(1, 6),
             )
         }
 
@@ -94,6 +96,7 @@ class LauncherPreferencesRepository(private val context: Context) {
             prefs[Keys.IS_DARK] = config.isDark
             prefs[Keys.PINNED_PACKAGES] = config.pinnedPackages.joinToString(",")
             prefs[Keys.HOME_SHORTCUTS] = encodeShortcuts(config.homeShortcuts)
+            prefs[Keys.HOME_PAGE_COUNT] = config.homePageCount.coerceIn(1, 6)
         }
     }
 

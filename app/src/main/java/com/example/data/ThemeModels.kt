@@ -122,6 +122,7 @@ data class LauncherConfig(
     val isDark: Boolean = true,
     val pinnedPackages: List<String> = emptyList(),
     val homeShortcuts: List<HomeShortcut> = emptyList(),
+    val homePageCount: Int = 2,
 )
 
 data class InstalledApp(
