@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Normal install-time permission so users can apply curated theme wallpapers -->
+    <!-- Normal install-time permissions for wallpapers and user-initiated app uninstall -->
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
 
     <!-- Targeted package visibility (Play-compliant alternative to QUERY_ALL_PACKAGES) -->
     <queries>

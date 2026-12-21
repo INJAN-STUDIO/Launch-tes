@@ -15,6 +15,13 @@
     <string name="action_pin">Pin</string>
     <string name="action_unpin">Unpin</string>
     <string name="action_app_info">App info</string>
+    <string name="action_share">Share app</string>
+    <string name="action_uninstall">Uninstall</string>
+    <string name="action_add_to_home">Add to Home</string>
+    <string name="action_remove_from_home">Remove from Home</string>
+    <string name="home_drop_remove">Remove</string>
+    <string name="home_empty_page_hint">Swipe back or drag apps here</string>
+    <string name="home_empty_page_sub">Hold and drag any app from the App Menu to place it on this page</string>
 
     <string name="themes_title">Global Theme</string>
     <string name="themes_subtitle">Curated Polariz &amp; minimal launcher packs</string>

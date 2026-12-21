@@ -29,12 +29,12 @@ class LauncherPreferencesRepository(private val context: Context) {
         val CLOCK_STYLE = stringPreferencesKey("clock_style")
         val GRID_COLUMNS = intPreferencesKey("grid_columns")
         val SHOW_LABELS = booleanPreferencesKey("show_labels")
-        val SHOW_LOCK_SCREEN = booleanPreferencesKey("show_lock_screen")
         val DOCK_STYLE = stringPreferencesKey("dock_style")
         val ACCENT_HEX = stringPreferencesKey("accent_hex")
         val SECONDARY_HEX = stringPreferencesKey("secondary_hex")
         val IS_DARK = booleanPreferencesKey("is_dark")
         val PINNED_PACKAGES = stringPreferencesKey("pinned_packages")
+        val HOME_SHORTCUTS = stringPreferencesKey("home_shortcuts")
     }
 
     val configFlow: Flow<LauncherConfig> = context.atelierDataStore.data
@@ -58,7 +58,6 @@ class LauncherPreferencesRepository(private val context: Context) {
                     ?: defaultPreset.clockStyle,
                 gridColumns = (prefs[Keys.GRID_COLUMNS] ?: defaultPreset.gridColumns).coerceIn(4, 5),
                 showLabels = prefs[Keys.SHOW_LABELS] ?: defaultPreset.showLabels,
-                showLockScreen = prefs[Keys.SHOW_LOCK_SCREEN] ?: true,
                 dockStyle = prefs[Keys.DOCK_STYLE]?.let { runCatching { DockStyle.valueOf(it) }.getOrNull() }
                     ?: defaultPreset.dockStyle,
                 accentHex = prefs[Keys.ACCENT_HEX] ?: defaultPreset.accentHex,
@@ -69,6 +68,7 @@ class LauncherPreferencesRepository(private val context: Context) {
                     ?.map { it.trim() }
                     ?.filter { it.isNotEmpty() }
                     ?: emptyList(),
+                homeShortcuts = decodeShortcuts(prefs[Keys.HOME_SHORTCUTS]),
             )
         }
 
@@ -88,16 +88,40 @@ class LauncherPreferencesRepository(private val context: Context) {
             prefs[Keys.CLOCK_STYLE] = config.clockStyle.name
             prefs[Keys.GRID_COLUMNS] = config.gridColumns
             prefs[Keys.SHOW_LABELS] = config.showLabels
-            prefs[Keys.SHOW_LOCK_SCREEN] = config.showLockScreen
             prefs[Keys.DOCK_STYLE] = config.dockStyle.name
             prefs[Keys.ACCENT_HEX] = config.accentHex
             prefs[Keys.SECONDARY_HEX] = config.secondaryHex
             prefs[Keys.IS_DARK] = config.isDark
             prefs[Keys.PINNED_PACKAGES] = config.pinnedPackages.joinToString(",")
+            prefs[Keys.HOME_SHORTCUTS] = encodeShortcuts(config.homeShortcuts)
         }
     }
 
     suspend fun reset() {
         context.atelierDataStore.edit { it.clear() }
+    }
+
+    private fun encodeShortcuts(shortcuts: List<HomeShortcut>): String =
+        shortcuts.joinToString("\n") { "${it.packageName}|${it.activityName}|${it.page}|${it.col}|${it.row}" }
+
+    private fun decodeShortcuts(raw: String?): List<HomeShortcut> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return raw.lineSequence()
+            .mapNotNull { line ->
+                val parts = line.split("|")
+                if (parts.size != 5) return@mapNotNull null
+                val page = parts[2].toIntOrNull() ?: return@mapNotNull null
+                val col = parts[3].toIntOrNull() ?: return@mapNotNull null
+                val row = parts[4].toIntOrNull() ?: return@mapNotNull null
+                HomeShortcut(
+                    packageName = parts[0],
+                    activityName = parts[1],
+                    page = page.coerceAtLeast(0),
+                    col = col.coerceAtLeast(0),
+                    row = row.coerceAtLeast(0),
+                )
+            }
+            .distinctBy { it.uniqueKey }
+            .toList()
     }
 }

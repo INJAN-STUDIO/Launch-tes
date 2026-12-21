@@ -5,6 +5,7 @@ import android.app.role.RoleManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -42,11 +43,15 @@ class SystemLauncherRepository(private val context: Context) {
                 val act = info.activityInfo.name ?: return@mapNotNull null
                 val label = runCatching { info.loadLabel(pm).toString() }.getOrDefault(pkg)
                 val icon = runCatching { info.loadIcon(pm) }.getOrNull()
+                val flags = info.activityInfo.applicationInfo?.flags ?: 0
+                val isSystem = (flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
+                    (flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
                 InstalledApp(
                     packageName = pkg,
                     activityName = act,
                     label = label,
                     icon = icon,
+                    isSystemApp = isSystem,
                 )
             }
             .distinctBy { it.uniqueKey }
@@ -70,6 +75,29 @@ class SystemLauncherRepository(private val context: Context) {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)
+        true
+    }.getOrDefault(false)
+
+    fun uninstallApp(packageName: String): Boolean = runCatching {
+        val intent = Intent(Intent.ACTION_DELETE).apply {
+            data = Uri.fromParts("package", packageName, null)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        true
+    }.getOrDefault(false)
+
+    fun shareApp(app: InstalledApp): Boolean = runCatching {
+        val shareText = "${app.label}\nhttps://play.google.com/store/apps/details?id=${app.packageName}"
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, app.label)
+            putExtra(Intent.EXTRA_TEXT, shareText)
+        }
+        val chooser = Intent.createChooser(sendIntent, "Share ${app.label}").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
         true
     }.getOrDefault(false)
 

@@ -95,6 +95,16 @@ data class LauncherThemePreset(
     val previewSwatches: List<String>,
 )
 
+data class HomeShortcut(
+    val packageName: String,
+    val activityName: String,
+    val page: Int,
+    val col: Int,
+    val row: Int,
+) {
+    val uniqueKey: String get() = "$packageName/$activityName"
+}
+
 data class LauncherConfig(
     val activeThemeId: String = "polariz_glass",
     val wallpaperId: String = "wall_polariz",
@@ -106,12 +116,12 @@ data class LauncherConfig(
     val clockStyle: ClockStyle = ClockStyle.GLASS_PILL,
     val gridColumns: Int = 4,
     val showLabels: Boolean = false,
-    val showLockScreen: Boolean = true,
     val dockStyle: DockStyle = DockStyle.FLOATING_PILL,
     val accentHex: String = "#82E4FA",
     val secondaryHex: String = "#146E8C",
     val isDark: Boolean = true,
     val pinnedPackages: List<String> = emptyList(),
+    val homeShortcuts: List<HomeShortcut> = emptyList(),
 )
 
 data class InstalledApp(
@@ -119,6 +129,7 @@ data class InstalledApp(
     val activityName: String,
     val label: String,
     val icon: Drawable?,
+    val isSystemApp: Boolean = false,
 ) {
     val uniqueKey: String get() = "$packageName/$activityName"
 }

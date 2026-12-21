@@ -188,7 +188,11 @@ object ThemeCatalog {
     fun presetById(id: String): LauncherThemePreset =
         presets.firstOrNull { it.id == id } ?: presets.first()
 
-    fun configFromPreset(preset: LauncherThemePreset, existingPinned: List<String>): LauncherConfig =
+    fun configFromPreset(
+        preset: LauncherThemePreset,
+        existingPinned: List<String>,
+        existingHomeShortcuts: List<HomeShortcut> = emptyList(),
+    ): LauncherConfig =
         LauncherConfig(
             activeThemeId = preset.id,
             wallpaperId = preset.wallpaperId,
@@ -205,5 +209,6 @@ object ThemeCatalog {
             secondaryHex = preset.secondaryHex,
             isDark = preset.isDark,
             pinnedPackages = existingPinned,
+            homeShortcuts = existingHomeShortcuts,
         )
 }

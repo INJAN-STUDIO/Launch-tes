@@ -55,9 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Switch
 import androidx.compose.ui.graphics.Color
 import com.example.R
 import com.example.data.ThemeCatalog
@@ -72,8 +70,6 @@ fun SystemSetupScreen(
     uiState: LauncherUiState,
     bottomBarPadding: PaddingValues,
     onOpenThemes: () -> Unit,
-    onToggleLockScreen: (Boolean) -> Unit,
-    onPreviewLockScreen: () -> Unit,
     onRequestDefaultHome: () -> Unit,
     onOpenHomeSettings: () -> Unit,
     onApplyWallpaper: () -> Unit,
@@ -195,67 +191,6 @@ fun SystemSetupScreen(
                         onClick = if (uiState.isDefaultLauncher) onOpenHomeSettings else onRequestDefaultHome,
                         testTag = "quickstart_step_home",
                     )
-                }
-            }
-        }
-
-        // Polariz In-App Lock Screen card
-        item {
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(24.dp)),
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Lock,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Column {
-                                Text(
-                                    text = "Polariz Lock Screen",
-                                    style = MaterialTheme.typography.titleMedium,
-                                )
-                                Text(
-                                    text = "Show frosted clock lock screen on launch",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        Switch(
-                            checked = uiState.config.showLockScreen,
-                            onCheckedChange = onToggleLockScreen,
-                            modifier = Modifier.testTag("system_lock_screen_switch"),
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = onPreviewLockScreen,
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("system_preview_lock_button"),
-                    ) {
-                        Text("Preview Lock Screen")
-                    }
                 }
             }
         }
@@ -518,7 +453,7 @@ fun SystemSetupScreen(
                         )
                     }
                     Text(
-                        text = "Atelier uses zero-permission Android Photo Picker for custom wallpapers and targeted intent queries instead of broad storage or package permissions. All theme settings remain stored locally on your device.",
+                        text = "Polariz Atelier uses the zero-permission Android Photo Picker for custom wallpapers, targeted intent queries instead of broad storage or package permissions, and standard system confirmation dialogs when you uninstall an app. All layouts and theme settings stay locally on your device.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

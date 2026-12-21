@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ClockStyle
 import com.example.data.DockStyle
+import com.example.data.HomeShortcut
 import com.example.data.IconFinishStyle
 import com.example.data.IconShapeStyle
 import com.example.data.InstalledApp
@@ -153,6 +154,24 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         systemRepo.openAppInfo(packageName)
     }
 
+    fun uninstallApp(app: InstalledApp) {
+        if (app.isSystemApp) {
+            postFeedback("${app.label} is a system app — open App info to disable it")
+            return
+        }
+        val started = systemRepo.uninstallApp(app.packageName)
+        if (!started) {
+            postFeedback("Unable to uninstall ${app.label}")
+        }
+    }
+
+    fun shareApp(app: InstalledApp) {
+        val started = systemRepo.shareApp(app)
+        if (!started) {
+            postFeedback("Unable to share ${app.label}")
+        }
+    }
+
     fun buildDefaultHomeIntent(): Intent? = systemRepo.buildDefaultHomeRequestIntent()
 
     fun openHomeSettings() {
@@ -173,7 +192,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun applyThemePreset(preset: LauncherThemePreset) {
         updateConfig { current ->
-            ThemeCatalog.configFromPreset(preset, existingPinned = current.pinnedPackages)
+            ThemeCatalog.configFromPreset(
+                preset = preset,
+                existingPinned = current.pinnedPackages,
+                existingHomeShortcuts = current.homeShortcuts,
+            )
         }
         _uiState.update { it.copy(previewPreset = null) }
         postFeedback("${preset.name} applied")
@@ -241,10 +264,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         updateConfig { it.copy(showLabels = show) }
     }
 
-    fun setShowLockScreen(show: Boolean) {
-        updateConfig { it.copy(showLockScreen = show) }
-    }
-
     fun setDockStyle(style: DockStyle) {
         updateConfig { it.copy(dockStyle = style) }
     }
@@ -275,6 +294,138 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             updateConfig { it.copy(pinnedPackages = next.distinct()) }
             postFeedback(if (wasPinned) "Unpinned ${app.label}" else "Pinned ${app.label}")
         }
+    }
+
+    fun placeHomeShortcut(
+        app: InstalledApp,
+        targetPage: Int,
+        targetCol: Int,
+        targetRow: Int,
+        sourceShortcut: HomeShortcut?,
+    ) {
+        val cols = _uiState.value.config.gridColumns.coerceIn(4, 5)
+        val safePage = targetPage.coerceAtLeast(0)
+        val maxRows = if (safePage == 0) HOME_PAGE0_ROWS else HOME_EXTRA_ROWS
+        val safeCol = targetCol.coerceIn(0, cols - 1)
+        val safeRow = targetRow.coerceIn(0, maxRows - 1)
+
+        updateConfig { current ->
+            val mutable = current.homeShortcuts.toMutableList()
+            val occupantIndex = mutable.indexOfFirst {
+                it.page == safePage && it.col == safeCol && it.row == safeRow &&
+                    it.uniqueKey != app.uniqueKey
+            }
+
+            if (sourceShortcut != null) {
+                val srcIndex = mutable.indexOfFirst { it.uniqueKey == sourceShortcut.uniqueKey }
+                if (occupantIndex >= 0 && srcIndex >= 0) {
+                    // Swap the two shortcuts cleanly
+                    val occupant = mutable[occupantIndex]
+                    mutable[occupantIndex] = occupant.copy(
+                        page = sourceShortcut.page,
+                        col = sourceShortcut.col,
+                        row = sourceShortcut.row,
+                    )
+                    mutable[srcIndex] = sourceShortcut.copy(
+                        page = safePage,
+                        col = safeCol,
+                        row = safeRow,
+                    )
+                } else {
+                    mutable.removeAll { it.uniqueKey == sourceShortcut.uniqueKey }
+                    mutable.add(
+                        HomeShortcut(
+                            packageName = app.packageName,
+                            activityName = app.activityName,
+                            page = safePage,
+                            col = safeCol,
+                            row = safeRow,
+                        ),
+                    )
+                }
+            } else {
+                // Dragged or added from App Menu
+                mutable.removeAll { it.uniqueKey == app.uniqueKey }
+                val slotOccupied = mutable.any {
+                    it.page == safePage && it.col == safeCol && it.row == safeRow
+                }
+                val (finalPage, finalCol, finalRow) = if (!slotOccupied) {
+                    Triple(safePage, safeCol, safeRow)
+                } else {
+                    findNearestFreeSlot(mutable, safePage, safeCol, safeRow, cols)
+                }
+                mutable.add(
+                    HomeShortcut(
+                        packageName = app.packageName,
+                        activityName = app.activityName,
+                        page = finalPage,
+                        col = finalCol,
+                        row = finalRow,
+                    ),
+                )
+            }
+            current.copy(homeShortcuts = mutable)
+        }
+        if (sourceShortcut == null) {
+            postFeedback("Placed ${app.label} on Home page ${safePage + 1}")
+        }
+    }
+
+    fun addAppToHomePage(app: InstalledApp, preferredPage: Int) {
+        val cols = _uiState.value.config.gridColumns.coerceIn(4, 5)
+        val current = _uiState.value.config.homeShortcuts
+        val existing = current.firstOrNull { it.uniqueKey == app.uniqueKey }
+        if (existing != null) {
+            postFeedback("${app.label} is already on Home page ${existing.page + 1}")
+            return
+        }
+        val (page, col, row) = findNearestFreeSlot(current, preferredPage.coerceAtLeast(0), 0, 0, cols)
+        placeHomeShortcut(app, page, col, row, sourceShortcut = null)
+    }
+
+    fun removeHomeShortcut(shortcut: HomeShortcut, appLabel: String? = null) {
+        updateConfig { current ->
+            current.copy(homeShortcuts = current.homeShortcuts.filterNot { it.uniqueKey == shortcut.uniqueKey })
+        }
+        if (appLabel != null) {
+            postFeedback("Removed $appLabel from Home")
+        }
+    }
+
+    private fun findNearestFreeSlot(
+        shortcuts: List<HomeShortcut>,
+        startPage: Int,
+        preferredCol: Int,
+        preferredRow: Int,
+        cols: Int,
+    ): Triple<Int, Int, Int> {
+        for (page in startPage..(startPage + 4)) {
+            val rows = if (page == 0) HOME_PAGE0_ROWS else HOME_EXTRA_ROWS
+            val candidates = buildList {
+                for (r in 0 until rows) {
+                    for (c in 0 until cols) {
+                        add(c to r)
+                    }
+                }
+            }.sortedBy { (c, r) ->
+                if (page == startPage) {
+                    kotlin.math.abs(c - preferredCol) + kotlin.math.abs(r - preferredRow)
+                } else {
+                    r * cols + c
+                }
+            }
+            for ((c, r) in candidates) {
+                if (shortcuts.none { it.page == page && it.col == c && it.row == r }) {
+                    return Triple(page, c, r)
+                }
+            }
+        }
+        return Triple(startPage + 1, 0, 0)
+    }
+
+    companion object {
+        const val HOME_PAGE0_ROWS = 4
+        const val HOME_EXTRA_ROWS = 6
     }
 
     fun applyCurrentWallpaperToSystem() {

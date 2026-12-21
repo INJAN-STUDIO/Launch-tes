@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -28,18 +29,30 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.InstalledApp
+
+enum class PolarizBadgeStyle {
+    STANDARD,
+    YOUTUBE,
+}
 
 data class PolarizGlyphSpec(
     val icon: ImageVector,
     val topColor: Color,
     val bottomColor: Color,
+    val style: PolarizBadgeStyle = PolarizBadgeStyle.STANDARD,
 )
 
 private data class PolarizRule(
@@ -158,8 +171,13 @@ private val polarizRules: List<PolarizRule> = listOf(
     ),
     PolarizRule(
         glyphId = "video",
-        spec = PolarizGlyphSpec(Icons.Rounded.PlayArrow, Color(0xFFFF6D8A), Color(0xFFCF2E59)),
-        exactLabels = setOf("youtube", "videos"),
+        spec = PolarizGlyphSpec(
+            icon = Icons.Rounded.PlayArrow,
+            topColor = Color(0xFFFF1A3C),
+            bottomColor = Color(0xFFB8001F),
+            style = PolarizBadgeStyle.YOUTUBE,
+        ),
+        exactLabels = setOf("youtube"),
         exactPackages = setOf("com.google.android.youtube"),
     ),
     PolarizRule(
@@ -264,11 +282,41 @@ fun PolarizCustomIconBadge(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = spec.icon,
-            contentDescription = contentDescription,
-            tint = Color.White,
-            modifier = Modifier.size(iconSize * 0.56f),
-        )
+        if (spec.style == PolarizBadgeStyle.YOUTUBE) {
+            Canvas(
+                modifier = Modifier
+                    .size(iconSize * 0.68f)
+                    .semantics { this.contentDescription = contentDescription },
+            ) {
+                val pillW = size.width
+                val pillH = size.height * 0.70f
+                val pillTop = (size.height - pillH) / 2f
+                val corner = CornerRadius(pillH * 0.28f, pillH * 0.28f)
+                drawRoundRect(
+                    color = Color.White,
+                    topLeft = Offset(0f, pillTop),
+                    size = Size(pillW, pillH),
+                    cornerRadius = corner,
+                )
+                val cx = size.width * 0.52f
+                val cy = size.height * 0.5f
+                val triH = pillH * 0.44f
+                val triW = triH * 0.90f
+                val playPath = Path().apply {
+                    moveTo(cx - triW * 0.45f, cy - triH / 2f)
+                    lineTo(cx + triW * 0.55f, cy)
+                    lineTo(cx - triW * 0.45f, cy + triH / 2f)
+                    close()
+                }
+                drawPath(path = playPath, color = Color(0xFFD90024))
+            }
+        } else {
+            Icon(
+                imageVector = spec.icon,
+                contentDescription = contentDescription,
+                tint = Color.White,
+                modifier = Modifier.size(iconSize * 0.56f),
+            )
+        }
     }
 }

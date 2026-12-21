@@ -8,7 +8,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -17,7 +16,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -53,7 +51,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,7 +69,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.parseHexColor
 import com.example.ui.LauncherViewModel
 import com.example.ui.screens.HomeLauncherScreen
-import com.example.ui.screens.PolarizLockScreen
 import com.example.ui.screens.StudioCustomizerScreen
 import com.example.ui.screens.SystemSetupScreen
 import com.example.ui.screens.ThemesGalleryScreen
@@ -121,15 +117,6 @@ private fun PolarizAtelierApp(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var activeRoute by remember { mutableStateOf(ROUTE_HOME) }
-    var isLocked by rememberSaveable { mutableStateOf(config.showLockScreen) }
-    var appliedInitialLock by rememberSaveable { mutableStateOf(false) }
-
-    LaunchedEffect(config.showLockScreen) {
-        if (!appliedInitialLock) {
-            isLocked = config.showLockScreen
-            appliedInitialLock = true
-        }
-    }
 
     val homeRoleLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
@@ -156,7 +143,7 @@ private fun PolarizAtelierApp(
         viewModel.consumeFeedback()
     }
 
-    BackHandler(enabled = activeRoute != ROUTE_HOME && !isLocked) {
+    BackHandler(enabled = activeRoute != ROUTE_HOME) {
         activeRoute = ROUTE_HOME
     }
 
@@ -187,9 +174,13 @@ private fun PolarizAtelierApp(
                             onLaunchApp = viewModel::launchApp,
                             onTogglePin = viewModel::togglePinned,
                             onOpenAppInfo = viewModel::openAppInfo,
+                            onUninstallApp = viewModel::uninstallApp,
+                            onShareApp = viewModel::shareApp,
+                            onPlaceShortcut = viewModel::placeHomeShortcut,
+                            onAddAppToHome = viewModel::addAppToHomePage,
+                            onRemoveShortcut = viewModel::removeHomeShortcut,
                             onSearchQueryChange = viewModel::updateSearchQuery,
                             onOpenSettings = { targetTab -> activeRoute = targetTab },
-                            onLockScreen = { isLocked = true },
                         )
                     } else {
                         PolarizSettingsWindow(
@@ -199,30 +190,11 @@ private fun PolarizAtelierApp(
                             viewModel = viewModel,
                             onSelectTab = { activeRoute = it },
                             onCloseToHome = { activeRoute = ROUTE_HOME },
-                            onPreviewLockScreen = {
-                                activeRoute = ROUTE_HOME
-                                isLocked = true
-                            },
                             onRequestDefaultHome = {
                                 viewModel.buildDefaultHomeIntent()?.let { homeRoleLauncher.launch(it) }
                             },
                         )
                     }
-                }
-
-                // Polariz Glass In-App Lock Screen overlay with fluid unlock slide
-                AnimatedVisibility(
-                    visible = isLocked,
-                    enter = fadeIn(tween(280)),
-                    exit = slideOutVertically(
-                        targetOffsetY = { -it / 2 },
-                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                    ) + fadeOut(tween(260)),
-                ) {
-                    PolarizLockScreen(
-                        config = config,
-                        onUnlock = { isLocked = false },
-                    )
                 }
             }
         }
@@ -237,7 +209,6 @@ private fun PolarizSettingsWindow(
     viewModel: LauncherViewModel,
     onSelectTab: (String) -> Unit,
     onCloseToHome: () -> Unit,
-    onPreviewLockScreen: () -> Unit,
     onRequestDefaultHome: () -> Unit,
 ) {
     Column(
@@ -362,8 +333,6 @@ private fun PolarizSettingsWindow(
                     uiState = uiState,
                     bottomBarPadding = PaddingValues(bottom = 0.dp),
                     onOpenThemes = { onSelectTab(ROUTE_THEMES) },
-                    onToggleLockScreen = viewModel::setShowLockScreen,
-                    onPreviewLockScreen = onPreviewLockScreen,
                     onRequestDefaultHome = onRequestDefaultHome,
                     onOpenHomeSettings = viewModel::openHomeSettings,
                     onApplyWallpaper = viewModel::applyCurrentWallpaperToSystem,
