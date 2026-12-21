@@ -364,6 +364,7 @@ fun HomeLauncherScreen(
                                 iconSize = config.iconSizeDp.coerceIn(50f, 60f).dp,
                                 lightForeground = lightFg,
                                 showLabel = false,
+                                polarizSpec = uiState.polarizIconMap[app.uniqueKey],
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Box(
@@ -460,6 +461,7 @@ fun HomeLauncherScreen(
                         iconSize = 52.dp,
                         lightForeground = true,
                         showLabel = false,
+                        polarizSpec = uiState.polarizIconMap[selected.uniqueKey],
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -760,6 +762,7 @@ private fun PolarizAppMenuOverlay(
                                 iconSize = menuIconSize,
                                 lightForeground = true,
                                 showLabel = uiState.config.showLabels,
+                                polarizSpec = uiState.polarizIconMap[app.uniqueKey],
                             )
                         }
                     }

@@ -317,33 +317,32 @@ fun ThemedAppIcon(
     lightForeground: Boolean,
     showLabel: Boolean,
     modifier: Modifier = Modifier,
+    polarizSpec: PolarizGlyphSpec? = null,
 ) {
     val shape = config.iconShape.toShape()
     val accent = parseHexColor(config.accentHex)
-    val polarizSpec = remember(app.uniqueKey, config.iconFinish) {
-        if (config.iconFinish == IconFinishStyle.POLARIZ) resolvePolarizGlyph(app) else null
-    }
+    val effectivePolarizSpec = if (config.iconFinish == IconFinishStyle.POLARIZ) polarizSpec else null
     val iconBitmap = remember(app.uniqueKey) { app.icon?.toSafeImageBitmap() }
     val monochromeFilter = remember {
         val cm = ColorMatrix().apply { setToSaturation(0f) }
         ColorFilter.colorMatrix(cm)
     }
     val containerBg = when (config.iconFinish) {
-        IconFinishStyle.POLARIZ -> Color(0xFF4C7DB5).copy(alpha = 0.68f)
+        IconFinishStyle.POLARIZ -> Color(0xFF4C7DB5).copy(alpha = 0.36f)
         IconFinishStyle.ORIGINAL -> Color.Transparent
         IconFinishStyle.MONOCHROME -> if (lightForeground) Color(0xFF14171E).copy(alpha = 0.72f) else Color(0xFFFAF8F4).copy(alpha = 0.9f)
         IconFinishStyle.GLASS -> if (lightForeground) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.08f)
         IconFinishStyle.SOFT_TINT -> accent.copy(alpha = if (lightForeground) 0.24f else 0.18f)
     }
     val borderColor = when (config.iconFinish) {
-        IconFinishStyle.POLARIZ -> Color.White.copy(alpha = 0.52f)
+        IconFinishStyle.POLARIZ -> Color.White.copy(alpha = 0.48f)
         IconFinishStyle.ORIGINAL -> Color.Transparent
         IconFinishStyle.MONOCHROME -> if (lightForeground) Color.White.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.16f)
         IconFinishStyle.GLASS -> if (lightForeground) Color.White.copy(alpha = 0.34f) else Color.Black.copy(alpha = 0.14f)
         IconFinishStyle.SOFT_TINT -> accent.copy(alpha = 0.42f)
     }
     val innerPadding = when (config.iconFinish) {
-        IconFinishStyle.POLARIZ -> 6.dp
+        IconFinishStyle.POLARIZ -> 3.dp
         IconFinishStyle.ORIGINAL -> 0.dp
         IconFinishStyle.MONOCHROME -> 8.dp
         IconFinishStyle.GLASS -> 7.dp
@@ -355,9 +354,9 @@ fun ThemedAppIcon(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        if (polarizSpec != null) {
+        if (effectivePolarizSpec != null) {
             PolarizCustomIconBadge(
-                spec = polarizSpec,
+                spec = effectivePolarizSpec,
                 shape = shape,
                 iconSize = iconSize,
                 contentDescription = app.label,

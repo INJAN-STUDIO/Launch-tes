@@ -35,6 +35,7 @@ data class LauncherUiState(
     val wallpaperAppliedOnce: Boolean = false,
     val feedbackMessage: String? = null,
     val previewPreset: LauncherThemePreset? = null,
+    val polarizIconMap: Map<String, com.example.ui.components.PolarizGlyphSpec> = emptyMap(),
 ) {
     val homeApps: List<InstalledApp>
         get() {
@@ -129,9 +130,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             val isDefault = systemRepo.isDefaultHomeLauncher()
             _uiState.update { it.copy(isDefaultLauncher = isDefault, isLoadingApps = it.installedApps.isEmpty()) }
             val apps = systemRepo.loadInstalledApps()
+            val iconMap = com.example.ui.components.buildPolarizIconMap(apps)
             _uiState.update {
                 it.copy(
                     installedApps = apps,
+                    polarizIconMap = iconMap,
                     isLoadingApps = false,
                     isDefaultLauncher = systemRepo.isDefaultHomeLauncher(),
                 )
