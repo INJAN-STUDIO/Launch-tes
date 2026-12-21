@@ -235,31 +235,61 @@ fun ThemedClockWidget(
         }
 
         ClockStyle.GLASS_PILL -> {
-            val pillBg = if (lightForeground) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.08f)
-            val pillBorder = if (lightForeground) Color.White.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.12f)
+            val cardShape = RoundedCornerShape(24.dp)
+            val glassBrush = if (lightForeground) {
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF6B9DD6).copy(alpha = 0.44f),
+                        Color(0xFF2E578A).copy(alpha = 0.56f),
+                    ),
+                )
+            } else {
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.72f),
+                        Color(0xFFDCEAF8).copy(alpha = 0.62f),
+                    ),
+                )
+            }
+            val rimBrush = if (lightForeground) {
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFFEAF5FF).copy(alpha = 0.72f),
+                        Color(0xFF8CC4F0).copy(alpha = 0.28f),
+                    ),
+                )
+            } else {
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.9f),
+                        Color(0xFF7CA4CC).copy(alpha = 0.35f),
+                    ),
+                )
+            }
             Column(
                 modifier = modifier
-                    .clip(RoundedCornerShape(28.dp))
-                    .background(pillBg)
-                    .border(1.dp, pillBorder, RoundedCornerShape(28.dp))
-                    .padding(horizontal = 24.dp, vertical = 14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .clip(cardShape)
+                    .background(glassBrush)
+                    .border(1.2.dp, rimBrush, cardShape)
+                    .padding(horizontal = 26.dp, vertical = 20.dp),
+                horizontalAlignment = Alignment.Start,
             ) {
                 Text(
                     text = "$hour:$minute",
                     fontFamily = SpaceGroteskFontFamily,
-                    fontSize = 46.sp,
-                    lineHeight = 48.sp,
+                    fontSize = 54.sp,
+                    lineHeight = 56.sp,
                     letterSpacing = (-1.5).sp,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Medium,
                     color = fg,
                 )
+                Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = dateLabel,
                     fontFamily = PlusJakartaSansFontFamily,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = muted,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Normal,
+                    color = fg.copy(alpha = 0.88f),
                 )
             }
         }
@@ -290,24 +320,30 @@ fun ThemedAppIcon(
 ) {
     val shape = config.iconShape.toShape()
     val accent = parseHexColor(config.accentHex)
+    val polarizSpec = remember(app.uniqueKey, config.iconFinish) {
+        if (config.iconFinish == IconFinishStyle.POLARIZ) resolvePolarizGlyph(app) else null
+    }
     val iconBitmap = remember(app.uniqueKey) { app.icon?.toSafeImageBitmap() }
     val monochromeFilter = remember {
         val cm = ColorMatrix().apply { setToSaturation(0f) }
         ColorFilter.colorMatrix(cm)
     }
     val containerBg = when (config.iconFinish) {
+        IconFinishStyle.POLARIZ -> Color(0xFF4C7DB5).copy(alpha = 0.68f)
         IconFinishStyle.ORIGINAL -> Color.Transparent
         IconFinishStyle.MONOCHROME -> if (lightForeground) Color(0xFF14171E).copy(alpha = 0.72f) else Color(0xFFFAF8F4).copy(alpha = 0.9f)
         IconFinishStyle.GLASS -> if (lightForeground) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.08f)
         IconFinishStyle.SOFT_TINT -> accent.copy(alpha = if (lightForeground) 0.24f else 0.18f)
     }
     val borderColor = when (config.iconFinish) {
+        IconFinishStyle.POLARIZ -> Color.White.copy(alpha = 0.52f)
         IconFinishStyle.ORIGINAL -> Color.Transparent
         IconFinishStyle.MONOCHROME -> if (lightForeground) Color.White.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.16f)
         IconFinishStyle.GLASS -> if (lightForeground) Color.White.copy(alpha = 0.34f) else Color.Black.copy(alpha = 0.14f)
         IconFinishStyle.SOFT_TINT -> accent.copy(alpha = 0.42f)
     }
     val innerPadding = when (config.iconFinish) {
+        IconFinishStyle.POLARIZ -> 6.dp
         IconFinishStyle.ORIGINAL -> 0.dp
         IconFinishStyle.MONOCHROME -> 8.dp
         IconFinishStyle.GLASS -> 7.dp
@@ -319,47 +355,56 @@ fun ThemedAppIcon(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Box(
-            modifier = Modifier
-                .size(iconSize)
-                .clip(shape)
-                .background(containerBg)
-                .then(
-                    if (borderColor != Color.Transparent) {
-                        Modifier.border(1.dp, borderColor, shape)
-                    } else {
-                        Modifier
-                    },
-                )
-                .padding(innerPadding),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (iconBitmap != null) {
-                Image(
-                    bitmap = iconBitmap,
-                    contentDescription = app.label,
-                    contentScale = ContentScale.Crop,
-                    colorFilter = if (config.iconFinish == IconFinishStyle.MONOCHROME) monochromeFilter else null,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(shape),
-                )
-            } else {
-                val fallbackFg = if (accent.luminance() > 0.45f) Color(0xFF121418) else Color(0xFFF6F3EE)
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(shape)
-                        .background(accent),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = app.label.take(1).uppercase(Locale.getDefault()),
-                        fontFamily = SpaceGroteskFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp,
-                        color = fallbackFg,
+        if (polarizSpec != null) {
+            PolarizCustomIconBadge(
+                spec = polarizSpec,
+                shape = shape,
+                iconSize = iconSize,
+                contentDescription = app.label,
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(iconSize)
+                    .clip(shape)
+                    .background(containerBg)
+                    .then(
+                        if (borderColor != Color.Transparent) {
+                            Modifier.border(1.dp, borderColor, shape)
+                        } else {
+                            Modifier
+                        },
                     )
+                    .padding(innerPadding),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (iconBitmap != null) {
+                    Image(
+                        bitmap = iconBitmap,
+                        contentDescription = app.label,
+                        contentScale = ContentScale.Crop,
+                        colorFilter = if (config.iconFinish == IconFinishStyle.MONOCHROME) monochromeFilter else null,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(shape),
+                    )
+                } else {
+                    val fallbackFg = if (accent.luminance() > 0.45f) Color(0xFF121418) else Color(0xFFF6F3EE)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(shape)
+                            .background(accent),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = app.label.take(1).uppercase(Locale.getDefault()),
+                            fontFamily = SpaceGroteskFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 20.sp,
+                            color = fallbackFg,
+                        )
+                    }
                 }
             }
         }
@@ -498,6 +543,7 @@ fun MiniPhonePreview(
                             repeat(cols) { colIdx ->
                                 val tileColor = swatchColors[(rowIdx * cols + colIdx) % swatchColors.size]
                                 val bg = when (config.iconFinish) {
+                                    IconFinishStyle.POLARIZ -> tileColor.copy(alpha = 0.92f)
                                     IconFinishStyle.MONOCHROME -> fg.copy(alpha = if (lightFg) 0.78f else 0.85f)
                                     IconFinishStyle.GLASS -> fg.copy(alpha = 0.24f)
                                     IconFinishStyle.SOFT_TINT -> accent.copy(alpha = 0.34f)
@@ -510,8 +556,8 @@ fun MiniPhonePreview(
                                         .clip(iconShape)
                                         .background(bg)
                                         .border(
-                                            width = if (config.iconFinish == IconFinishStyle.GLASS) 0.75.dp else 0.dp,
-                                            color = if (config.iconFinish == IconFinishStyle.GLASS) fg.copy(alpha = 0.45f) else Color.Transparent,
+                                            width = if (config.iconFinish == IconFinishStyle.GLASS || config.iconFinish == IconFinishStyle.POLARIZ) 0.75.dp else 0.dp,
+                                            color = if (config.iconFinish == IconFinishStyle.GLASS || config.iconFinish == IconFinishStyle.POLARIZ) fg.copy(alpha = 0.55f) else Color.Transparent,
                                             shape = iconShape,
                                         ),
                                 )

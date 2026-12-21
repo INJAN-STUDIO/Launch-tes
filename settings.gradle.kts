@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Atelier"
+rootProject.name = "Polariz Atelier"
 
 include(":app")

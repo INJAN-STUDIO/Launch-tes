@@ -49,7 +49,7 @@ data class LauncherUiState(
     val dockApps: List<InstalledApp>
         get() {
             val base = homeApps
-            return base.take(4)
+            return base.take(5)
         }
 
     val gridApps: List<InstalledApp>
@@ -223,7 +223,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setIconSize(sizeDp: Float) {
-        updateConfig { it.copy(iconSizeDp = sizeDp.coerceIn(44f, 64f)) }
+        updateConfig { it.copy(iconSizeDp = sizeDp.coerceIn(46f, 68f)) }
     }
 
     fun setClockStyle(style: ClockStyle) {
@@ -236,6 +236,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun setShowLabels(show: Boolean) {
         updateConfig { it.copy(showLabels = show) }
+    }
+
+    fun setShowLockScreen(show: Boolean) {
+        updateConfig { it.copy(showLockScreen = show) }
     }
 
     fun setDockStyle(style: DockStyle) {
@@ -289,7 +293,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             prefsRepo.reset()
             _uiState.update { it.copy(wallpaperAppliedOnce = false) }
-            postFeedback("Theme reset to Obsidian")
+            postFeedback("Theme reset to Polariz Glass")
         }
     }
 

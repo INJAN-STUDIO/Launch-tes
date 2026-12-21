@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import java.io.IOException
 
-private val Context.atelierDataStore: DataStore<Preferences> by preferencesDataStore(name = "atelier_launcher_prefs")
+private val Context.atelierDataStore: DataStore<Preferences> by preferencesDataStore(name = "polariz_atelier_prefs")
 
 class LauncherPreferencesRepository(private val context: Context) {
 
@@ -29,6 +29,7 @@ class LauncherPreferencesRepository(private val context: Context) {
         val CLOCK_STYLE = stringPreferencesKey("clock_style")
         val GRID_COLUMNS = intPreferencesKey("grid_columns")
         val SHOW_LABELS = booleanPreferencesKey("show_labels")
+        val SHOW_LOCK_SCREEN = booleanPreferencesKey("show_lock_screen")
         val DOCK_STYLE = stringPreferencesKey("dock_style")
         val ACCENT_HEX = stringPreferencesKey("accent_hex")
         val SECONDARY_HEX = stringPreferencesKey("secondary_hex")
@@ -57,6 +58,7 @@ class LauncherPreferencesRepository(private val context: Context) {
                     ?: defaultPreset.clockStyle,
                 gridColumns = (prefs[Keys.GRID_COLUMNS] ?: defaultPreset.gridColumns).coerceIn(4, 5),
                 showLabels = prefs[Keys.SHOW_LABELS] ?: defaultPreset.showLabels,
+                showLockScreen = prefs[Keys.SHOW_LOCK_SCREEN] ?: true,
                 dockStyle = prefs[Keys.DOCK_STYLE]?.let { runCatching { DockStyle.valueOf(it) }.getOrNull() }
                     ?: defaultPreset.dockStyle,
                 accentHex = prefs[Keys.ACCENT_HEX] ?: defaultPreset.accentHex,
@@ -86,6 +88,7 @@ class LauncherPreferencesRepository(private val context: Context) {
             prefs[Keys.CLOCK_STYLE] = config.clockStyle.name
             prefs[Keys.GRID_COLUMNS] = config.gridColumns
             prefs[Keys.SHOW_LABELS] = config.showLabels
+            prefs[Keys.SHOW_LOCK_SCREEN] = config.showLockScreen
             prefs[Keys.DOCK_STYLE] = config.dockStyle.name
             prefs[Keys.ACCENT_HEX] = config.accentHex
             prefs[Keys.SECONDARY_HEX] = config.secondaryHex

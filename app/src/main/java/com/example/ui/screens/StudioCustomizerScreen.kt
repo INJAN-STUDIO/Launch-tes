@@ -100,12 +100,11 @@ fun StudioCustomizerScreen(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .windowInsetsPadding(WindowInsets.statusBars),
+            .background(MaterialTheme.colorScheme.background),
         contentPadding = PaddingValues(
             start = 20.dp,
             end = 20.dp,
-            top = 18.dp,
+            top = 14.dp,
             bottom = bottomBarPadding.calculateBottomPadding() + 28.dp,
         ),
         verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -422,9 +421,9 @@ fun StudioCustomizerScreen(
                     )
                 }
                 Slider(
-                    value = config.iconSizeDp,
+                    value = config.iconSizeDp.coerceIn(46f, 68f),
                     onValueChange = onIconSizeChange,
-                    valueRange = 44f..64f,
+                    valueRange = 46f..68f,
                     modifier = Modifier.testTag("studio_icon_size_slider"),
                 )
             }

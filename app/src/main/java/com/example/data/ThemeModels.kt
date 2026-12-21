@@ -26,6 +26,7 @@ enum class IconShapeStyle(val label: String) {
 }
 
 enum class IconFinishStyle(val label: String) {
+    POLARIZ("Polariz"),
     ORIGINAL("Original"),
     MONOCHROME("Mono"),
     GLASS("Glass"),
@@ -95,19 +96,20 @@ data class LauncherThemePreset(
 )
 
 data class LauncherConfig(
-    val activeThemeId: String = "obsidian",
-    val wallpaperId: String = "wall_obsidian",
+    val activeThemeId: String = "polariz_glass",
+    val wallpaperId: String = "wall_polariz",
     val customWallpaperUri: String? = null,
-    val wallpaperDim: Float = 0.24f,
-    val iconShape: IconShapeStyle = IconShapeStyle.SQUIRCLE,
-    val iconFinish: IconFinishStyle = IconFinishStyle.ORIGINAL,
-    val iconSizeDp: Float = 54f,
-    val clockStyle: ClockStyle = ClockStyle.EDITORIAL,
+    val wallpaperDim: Float = 0.08f,
+    val iconShape: IconShapeStyle = IconShapeStyle.ROUNDED,
+    val iconFinish: IconFinishStyle = IconFinishStyle.POLARIZ,
+    val iconSizeDp: Float = 58f,
+    val clockStyle: ClockStyle = ClockStyle.GLASS_PILL,
     val gridColumns: Int = 4,
-    val showLabels: Boolean = true,
+    val showLabels: Boolean = false,
+    val showLockScreen: Boolean = true,
     val dockStyle: DockStyle = DockStyle.FLOATING_PILL,
-    val accentHex: String = "#F2CC8F",
-    val secondaryHex: String = "#81B29A",
+    val accentHex: String = "#82E4FA",
+    val secondaryHex: String = "#146E8C",
     val isDark: Boolean = true,
     val pinnedPackages: List<String> = emptyList(),
 )

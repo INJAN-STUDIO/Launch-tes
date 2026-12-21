@@ -83,12 +83,11 @@ fun ThemesGalleryScreen(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .windowInsetsPadding(WindowInsets.statusBars),
+            .background(MaterialTheme.colorScheme.background),
         contentPadding = PaddingValues(
             start = 20.dp,
             end = 20.dp,
-            top = 18.dp,
+            top = 14.dp,
             bottom = bottomBarPadding.calculateBottomPadding() + 24.dp,
         ),
         verticalArrangement = Arrangement.spacedBy(20.dp),

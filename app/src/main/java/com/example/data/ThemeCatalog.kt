@@ -7,6 +7,12 @@ object ThemeCatalog {
 
     val wallpapers: List<WallpaperAsset> = listOf(
         WallpaperAsset.DrawableAsset(
+            id = "wall_polariz",
+            title = "Polariz Aurora",
+            resId = R.drawable.img_wall_polariz,
+            isDarkBackdrop = true,
+        ),
+        WallpaperAsset.DrawableAsset(
             id = "wall_obsidian",
             title = "Obsidian Silk",
             resId = R.drawable.img_wall_obsidian,
@@ -49,6 +55,25 @@ object ThemeCatalog {
     )
 
     val presets: List<LauncherThemePreset> = listOf(
+        LauncherThemePreset(
+            id = "polariz_glass",
+            name = "Polariz Glass",
+            tagline = "Arctic aurora frosted glass with glowing cyan accents",
+            categories = setOf(ThemeCategory.ALL, ThemeCategory.DARK, ThemeCategory.GLASS, ThemeCategory.MINIMAL),
+            isDark = true,
+            wallpaperId = "wall_polariz",
+            accentHex = "#82E4FA",
+            secondaryHex = "#146E8C",
+            iconShape = IconShapeStyle.ROUNDED,
+            iconFinish = IconFinishStyle.POLARIZ,
+            clockStyle = ClockStyle.GLASS_PILL,
+            dockStyle = DockStyle.FLOATING_PILL,
+            wallpaperDim = 0.08f,
+            gridColumns = 4,
+            showLabels = false,
+            iconSizeDp = 58f,
+            previewSwatches = listOf("#10243F", "#146E8C", "#82E4FA", "#3E6BA3"),
+        ),
         LauncherThemePreset(
             id = "obsidian",
             name = "Obsidian",
@@ -147,13 +172,13 @@ object ThemeCatalog {
     )
 
     val accentSwatches: List<Pair<String, String>> = listOf(
+        "Aurora" to "#82E4FA",
+        "Glacier" to "#146E8C",
+        "Cobalt" to "#7AA2FF",
         "Champagne" to "#F2CC8F",
         "Terracotta" to "#E07A5F",
         "Sage" to "#81B29A",
-        "Cobalt" to "#7AA2FF",
         "Forest" to "#2F5E4E",
-        "Coral" to "#FF8E7E",
-        "Slate" to "#A7B6CC",
         "Ink" to "#1A1B1E",
     )
 
