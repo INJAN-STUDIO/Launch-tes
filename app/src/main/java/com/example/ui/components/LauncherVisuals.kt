@@ -398,38 +398,50 @@ fun ThemedAppIcon(
                         } else {
                             Modifier
                         },
-                    )
-                    .padding(innerPadding),
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
-                if (iconBitmap != null) {
-                    Image(
-                        bitmap = iconBitmap,
-                        contentDescription = app.label,
-                        contentScale = ContentScale.Crop,
-                        colorFilter = if (config.iconFinish == IconFinishStyle.MONOCHROME) monochromeFilter else null,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(shape),
-                    )
-                } else {
-                    val fallbackFg = if (accent.luminance() > 0.45f) Color(0xFF121418) else Color(0xFFF6F3EE)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(shape)
-                            .background(accent),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = app.label.take(1).uppercase(Locale.getDefault()),
-                            fontFamily = SpaceGroteskFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 20.sp,
-                            color = fallbackFg,
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (iconBitmap != null) {
+                        Image(
+                            bitmap = iconBitmap,
+                            contentDescription = app.label,
+                            contentScale = ContentScale.Crop,
+                            colorFilter = if (config.iconFinish == IconFinishStyle.MONOCHROME) monochromeFilter else null,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(shape),
                         )
+                    } else {
+                        val fallbackFg = if (accent.luminance() > 0.45f) Color(0xFF121418) else Color(0xFFF6F3EE)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(shape)
+                                .background(accent),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = app.label.take(1).uppercase(Locale.getDefault()),
+                                fontFamily = SpaceGroteskFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 20.sp,
+                                color = fallbackFg,
+                            )
+                        }
                     }
                 }
+
+                PolarizIconGlossOverlay(
+                    shape = shape,
+                    intensity = if (config.iconFinish == IconFinishStyle.ORIGINAL) 0.78f else 1f,
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
         }
         if (showLabel) {

@@ -118,12 +118,13 @@ fun HomeFloatingDock(
         )
     }
 
-    val dockIconSize = (config.iconSizeDp - 16f).coerceIn(38f, 44f).dp
+    val dockIconSize = (config.iconSizeDp - 4f).coerceIn(46f, 54f).dp
     val showBorder = config.dockStyle != DockStyle.MINIMAL || hoverDockIndex != null
 
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(min = 82.dp)
             .onGloballyPositioned { onDockBoundsChanged(it.boundsInRoot()) }
             .clip(dockShape)
             .background(dockBgBrush)
@@ -134,7 +135,7 @@ fun HomeFloatingDock(
                     Modifier
                 },
             )
-            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
             .testTag("home_floating_dock"),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
@@ -143,7 +144,7 @@ fun HomeFloatingDock(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 48.dp)
+                    .heightIn(min = 58.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(
                         if (hoverDockIndex != null) PolarizCyan.copy(alpha = 0.25f)
@@ -207,7 +208,7 @@ private fun DraggableDockAppItem(
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .heightIn(min = 48.dp)
+            .heightIn(min = 58.dp)
             .onGloballyPositioned { coords = it }
             .graphicsLayer {
                 scaleX = pressScale

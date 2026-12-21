@@ -160,59 +160,71 @@ fun HomeFolderIcon(
                     width = if (isDropTarget) 2.dp else 1.dp,
                     color = rimColor,
                     shape = shape,
-                )
-                .padding(iconSize * 0.12f),
+                ),
             contentAlignment = Alignment.Center,
         ) {
-            val previewApps = folderApps.take(4)
-            if (previewApps.isEmpty()) {
-                Icon(
-                    imageVector = Icons.Outlined.Add,
-                    contentDescription = folder.name,
-                    tint = if (lightForeground) Color.White.copy(alpha = 0.85f) else Color(0xFF15253B),
-                    modifier = Modifier.size(iconSize * 0.46f),
-                )
-            } else {
-                val miniSize = iconSize * 0.34f
-                val gap = iconSize * 0.06f
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(gap),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                        MiniFolderAppSlot(
-                            app = previewApps.getOrNull(0),
-                            config = config,
-                            size = miniSize,
-                            lightForeground = lightForeground,
-                            polarizIconMap = polarizIconMap,
-                        )
-                        MiniFolderAppSlot(
-                            app = previewApps.getOrNull(1),
-                            config = config,
-                            size = miniSize,
-                            lightForeground = lightForeground,
-                            polarizIconMap = polarizIconMap,
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                        MiniFolderAppSlot(
-                            app = previewApps.getOrNull(2),
-                            config = config,
-                            size = miniSize,
-                            lightForeground = lightForeground,
-                            polarizIconMap = polarizIconMap,
-                        )
-                        MiniFolderAppSlot(
-                            app = previewApps.getOrNull(3),
-                            config = config,
-                            size = miniSize,
-                            lightForeground = lightForeground,
-                            polarizIconMap = polarizIconMap,
-                        )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(iconSize * 0.12f),
+                contentAlignment = Alignment.Center,
+            ) {
+                val previewApps = folderApps.take(4)
+                if (previewApps.isEmpty()) {
+                    Icon(
+                        imageVector = Icons.Outlined.Add,
+                        contentDescription = folder.name,
+                        tint = if (lightForeground) Color.White.copy(alpha = 0.85f) else Color(0xFF15253B),
+                        modifier = Modifier.size(iconSize * 0.46f),
+                    )
+                } else {
+                    val miniSize = iconSize * 0.34f
+                    val gap = iconSize * 0.06f
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(gap),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                            MiniFolderAppSlot(
+                                app = previewApps.getOrNull(0),
+                                config = config,
+                                size = miniSize,
+                                lightForeground = lightForeground,
+                                polarizIconMap = polarizIconMap,
+                            )
+                            MiniFolderAppSlot(
+                                app = previewApps.getOrNull(1),
+                                config = config,
+                                size = miniSize,
+                                lightForeground = lightForeground,
+                                polarizIconMap = polarizIconMap,
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                            MiniFolderAppSlot(
+                                app = previewApps.getOrNull(2),
+                                config = config,
+                                size = miniSize,
+                                lightForeground = lightForeground,
+                                polarizIconMap = polarizIconMap,
+                            )
+                            MiniFolderAppSlot(
+                                app = previewApps.getOrNull(3),
+                                config = config,
+                                size = miniSize,
+                                lightForeground = lightForeground,
+                                polarizIconMap = polarizIconMap,
+                            )
+                        }
                     }
                 }
             }
+
+            PolarizIconGlossOverlay(
+                shape = shape,
+                intensity = 0.86f,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
         if (showLabel) {
             Spacer(modifier = Modifier.height(6.dp))

@@ -53,6 +53,7 @@ enum class PolarizBadgeStyle {
     YOUTUBE,
     DOWNLOADS,
     CLOCK,
+    MESSAGES,
 }
 
 data class PolarizGlyphSpec(
@@ -136,9 +137,21 @@ private val polarizRules: List<PolarizRule> = listOf(
     ),
     PolarizRule(
         glyphId = "messages",
-        spec = PolarizGlyphSpec(Icons.Rounded.ChatBubbleOutline, Color(0xFF4EB8FF), Color(0xFF2278D6)),
-        exactLabels = setOf("messages", "messaging", "sms"),
-        exactPackages = setOf("com.google.android.apps.messaging", "com.android.messaging", "com.android.mms"),
+        spec = PolarizGlyphSpec(
+            icon = Icons.Rounded.ChatBubbleOutline,
+            topColor = Color(0xFF42C6FF),
+            bottomColor = Color(0xFF1464E6),
+            style = PolarizBadgeStyle.MESSAGES,
+        ),
+        exactLabels = setOf("messages", "message", "messaging", "sms", "text messages", "google messages"),
+        exactPackages = setOf(
+            "com.google.android.apps.messaging",
+            "com.android.messaging",
+            "com.android.mms",
+            "com.samsung.android.messaging",
+            "com.oneplus.mms",
+            "com.miui.mms",
+        ),
         packageSegments = setOf("messaging", "mms"),
     ),
     PolarizRule(
@@ -480,6 +493,68 @@ fun PolarizCustomIconBadge(
                     )
                 }
             }
+            PolarizBadgeStyle.MESSAGES -> {
+                Canvas(
+                    modifier = Modifier
+                        .size(iconSize * 0.66f)
+                        .semantics { this.contentDescription = contentDescription },
+                ) {
+                    val w = size.width
+                    val h = size.height
+
+                    val bubbleLeft = w * 0.08f
+                    val bubbleTop = h * 0.12f
+                    val bubbleRight = w * 0.92f
+                    val bubbleBottom = h * 0.78f
+                    val bubbleW = bubbleRight - bubbleLeft
+                    val bubbleH = bubbleBottom - bubbleTop
+                    val corner = CornerRadius(bubbleH * 0.38f, bubbleH * 0.38f)
+
+                    val tailPath = Path().apply {
+                        moveTo(bubbleLeft + bubbleW * 0.20f, bubbleBottom - h * 0.04f)
+                        lineTo(bubbleLeft + bubbleW * 0.14f, h * 0.91f)
+                        lineTo(bubbleLeft + bubbleW * 0.40f, bubbleBottom - h * 0.01f)
+                        close()
+                    }
+
+                    // Soft drop shadow beneath the sculpted bubble
+                    val shadowColor = Color(0xFF0A2E75).copy(alpha = 0.24f)
+                    drawRoundRect(
+                        color = shadowColor,
+                        topLeft = Offset(bubbleLeft, bubbleTop + h * 0.045f),
+                        size = Size(bubbleW, bubbleH),
+                        cornerRadius = corner,
+                    )
+
+                    // Crisp solid white speech bubble + straight-edged pointer tip
+                    drawRoundRect(
+                        color = Color.White,
+                        topLeft = Offset(bubbleLeft, bubbleTop),
+                        size = Size(bubbleW, bubbleH),
+                        cornerRadius = corner,
+                    )
+                    drawPath(path = tailPath, color = Color.White)
+
+                    // Two clean rounded message bars inside the bubble
+                    val lineStroke = h * 0.085f
+                    val lineColor = Color(0xFF176BE6)
+                    val lineStartX = bubbleLeft + bubbleW * 0.24f
+                    drawLine(
+                        color = lineColor,
+                        start = Offset(lineStartX, bubbleTop + bubbleH * 0.37f),
+                        end = Offset(bubbleLeft + bubbleW * 0.76f, bubbleTop + bubbleH * 0.37f),
+                        strokeWidth = lineStroke,
+                        cap = StrokeCap.Round,
+                    )
+                    drawLine(
+                        color = lineColor.copy(alpha = 0.82f),
+                        start = Offset(lineStartX, bubbleTop + bubbleH * 0.63f),
+                        end = Offset(bubbleLeft + bubbleW * 0.58f, bubbleTop + bubbleH * 0.63f),
+                        strokeWidth = lineStroke,
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
             PolarizBadgeStyle.STANDARD -> {
                 Icon(
                     imageVector = spec.icon,
@@ -489,5 +564,87 @@ fun PolarizCustomIconBadge(
                 )
             }
         }
+
+        PolarizIconGlossOverlay(
+            shape = shape,
+            modifier = Modifier.matchParentSize(),
+        )
     }
 }
+
+@Composable
+fun PolarizIconGlossOverlay(
+    shape: Shape,
+    modifier: Modifier = Modifier,
+    intensity: Float = 1f,
+) {
+    val clamped = intensity.coerceIn(0f, 1.2f)
+    Canvas(
+        modifier = modifier.clip(shape),
+    ) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+
+        // Curved liquid-glass upper specular dome
+        val domePath = Path().apply {
+            moveTo(0f, 0f)
+            lineTo(w, 0f)
+            lineTo(w, h * 0.36f)
+            quadraticTo(w * 0.5f, h * 0.50f, 0f, h * 0.42f)
+            close()
+        }
+        drawPath(
+            path = domePath,
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.42f * clamped),
+                    Color.White.copy(alpha = 0.16f * clamped),
+                    Color.White.copy(alpha = 0.04f * clamped),
+                ),
+                startY = 0f,
+                endY = h * 0.50f,
+            ),
+        )
+
+        // Diagonal top-left specular gleam for polished beveled glass feel
+        drawRect(
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.24f * clamped),
+                    Color.Transparent,
+                ),
+                start = Offset(0f, 0f),
+                end = Offset(w * 0.72f, h * 0.72f),
+            ),
+        )
+
+        // Soft bottom internal glass bounce highlight
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    Color.White.copy(alpha = 0.16f * clamped),
+                ),
+                startY = h * 0.74f,
+                endY = h,
+            ),
+        )
+
+        // Crisp top-edge rim sheen
+        drawLine(
+            brush = Brush.horizontalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.15f * clamped),
+                    Color.White.copy(alpha = 0.68f * clamped),
+                    Color.White.copy(alpha = 0.15f * clamped),
+                ),
+            ),
+            start = Offset(w * 0.12f, 1.dp.toPx()),
+            end = Offset(w * 0.88f, 1.dp.toPx()),
+            strokeWidth = 1.2.dp.toPx(),
+            cap = StrokeCap.Round,
+        )
+    }
+}
+
