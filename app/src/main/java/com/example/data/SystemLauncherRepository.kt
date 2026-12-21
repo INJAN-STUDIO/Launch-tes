@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -15,6 +16,7 @@ import android.graphics.Paint
 import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
+import android.os.Process
 import android.provider.Settings
 import androidx.compose.ui.graphics.toArgb
 import kotlinx.coroutines.Dispatchers
@@ -59,7 +61,69 @@ class SystemLauncherRepository(private val context: Context) {
             .toList()
     }
 
+    suspend fun loadPinnedShortcutApps(pinnedShortcuts: List<PinnedShortcut>): List<InstalledApp> =
+        withContext(Dispatchers.IO) {
+            val launcherApps = context.getSystemService(LauncherApps::class.java)
+            val densityDpi = context.resources.displayMetrics.densityDpi
+            pinnedShortcuts.map { sc ->
+                val cachedIcon = PinnedShortcutStorage.loadIconDrawable(context, sc.iconPath)
+                val resolvedIcon = cachedIcon ?: runCatching {
+                    if (!sc.isLegacy && sc.shortcutId.isNotBlank() && launcherApps != null) {
+                        val query = LauncherApps.ShortcutQuery().apply {
+                            setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
+                            setPackage(sc.sourcePackage)
+                            setShortcutIds(listOf(sc.shortcutId))
+                        }
+                        val info = launcherApps.getShortcuts(query, Process.myUserHandle())?.firstOrNull()
+                        if (info != null) launcherApps.getShortcutIconDrawable(info, densityDpi) else null
+                    } else {
+                        null
+                    }
+                }.getOrNull() ?: runCatching {
+                    context.packageManager.getApplicationIcon(sc.sourcePackage)
+                }.getOrNull()
+
+                InstalledApp(
+                    packageName = sc.sourcePackage,
+                    activityName = sc.activityName,
+                    label = sc.label,
+                    icon = resolvedIcon,
+                    isSystemApp = false,
+                    shortcut = sc,
+                )
+            }
+        }
+
     fun launchApp(app: InstalledApp): Boolean = runCatching {
+        val shortcut = app.shortcut
+        if (shortcut != null) {
+            if (!shortcut.isLegacy && shortcut.shortcutId.isNotBlank()) {
+                val launcherApps = context.getSystemService(LauncherApps::class.java)
+                val launched = if (launcherApps != null) {
+                    runCatching {
+                        launcherApps.startShortcut(
+                            shortcut.sourcePackage,
+                            shortcut.shortcutId,
+                            null,
+                            null,
+                            Process.myUserHandle(),
+                        )
+                        true
+                    }.getOrDefault(false)
+                } else {
+                    false
+                }
+                if (launched) return@runCatching true
+            }
+            if (shortcut.legacyIntentUri.isNotBlank()) {
+                val parsed = Intent.parseUri(shortcut.legacyIntentUri, Intent.URI_INTENT_SCHEME)
+                val safe = PinnedShortcutStorage.sanitizeLegacyIntent(parsed) ?: return@runCatching false
+                safe.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                context.startActivity(safe)
+                return@runCatching true
+            }
+            return@runCatching false
+        }
         val intent = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
             component = ComponentName(app.packageName, app.activityName)
@@ -88,7 +152,12 @@ class SystemLauncherRepository(private val context: Context) {
     }.getOrDefault(false)
 
     fun shareApp(app: InstalledApp): Boolean = runCatching {
-        val shareText = "${app.label}\nhttps://play.google.com/store/apps/details?id=${app.packageName}"
+        val shareText = if (app.shortcut != null) {
+            val url = PinnedShortcutStorage.extractShareableUrl(app.shortcut)
+            if (url != null) "${app.label}\n$url" else app.label
+        } else {
+            "${app.label}\nhttps://play.google.com/store/apps/details?id=${app.packageName}"
+        }
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, app.label)

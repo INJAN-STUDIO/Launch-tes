@@ -2,11 +2,17 @@ package com.example.ui
 
 import android.app.Application
 import android.content.Intent
+import android.content.pm.LauncherApps
+import android.content.pm.ShortcutInfo
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.UserHandle
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ClockStyle
 import com.example.data.DockStyle
+import com.example.data.HomeFolder
 import com.example.data.HomeShortcut
 import com.example.data.IconFinishStyle
 import com.example.data.IconShapeStyle
@@ -14,11 +20,14 @@ import com.example.data.InstalledApp
 import com.example.data.LauncherConfig
 import com.example.data.LauncherPreferencesRepository
 import com.example.data.LauncherThemePreset
+import com.example.data.PinnedShortcut
+import com.example.data.PinnedShortcutStorage
 import com.example.data.PlacedWidget
 import com.example.data.SystemLauncherRepository
 import com.example.data.ThemeCatalog
 import com.example.data.ThemeCategory
 import com.example.data.WidgetType
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -40,27 +49,27 @@ data class LauncherUiState(
     val previewPreset: LauncherThemePreset? = null,
     val polarizIconMap: Map<String, com.example.ui.components.PolarizGlyphSpec> = emptyMap(),
 ) {
-    val homeApps: List<InstalledApp>
-        get() {
-            if (installedApps.isEmpty()) return emptyList()
-            val pinned = config.pinnedPackages.mapNotNull { pkg ->
-                installedApps.firstOrNull { it.packageName == pkg }
-            }
-            if (pinned.isNotEmpty()) return pinned
-            return pickPreferredDefaultApps(installedApps, maxCount = 12)
-        }
-
     val dockApps: List<InstalledApp>
         get() {
-            val base = homeApps
-            return base.take(5)
+            if (installedApps.isEmpty()) return emptyList()
+            if (!config.hasSeededDefaultDock && config.pinnedPackages.isEmpty()) {
+                return pickPreferredDefaultApps(installedApps.filter { it.shortcut == null }, maxCount = 5)
+            }
+            return config.pinnedPackages
+                .take(5)
+                .mapNotNull { entry ->
+                    installedApps.firstOrNull {
+                        it.uniqueKey == entry || (it.shortcut == null && it.packageName == entry)
+                    }
+                }
         }
+
+    val homeApps: List<InstalledApp>
+        get() = dockApps
 
     val gridApps: List<InstalledApp>
         get() {
             val dockKeys = dockApps.map { it.uniqueKey }.toSet()
-            val remaining = homeApps.filterNot { it.uniqueKey in dockKeys }
-            if (remaining.isNotEmpty()) return remaining.take(config.gridColumns * 2)
             return installedApps.filterNot { it.uniqueKey in dockKeys }.take(config.gridColumns * 2)
         }
 
@@ -115,28 +124,93 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private val prefsRepo = LauncherPreferencesRepository(application)
     private val systemRepo = SystemLauncherRepository(application)
+    private val launcherApps: LauncherApps? = application.getSystemService(LauncherApps::class.java)
+
+    private var rawInstalledApps: List<InstalledApp> = emptyList()
+    private var lastLoadedShortcutKeys: List<String> = emptyList()
 
     private val _uiState = MutableStateFlow(LauncherUiState())
     val uiState: StateFlow<LauncherUiState> = _uiState.asStateFlow()
 
+    private val launcherAppsCallback = object : LauncherApps.Callback() {
+        override fun onPackageRemoved(packageName: String, user: UserHandle) {
+            refreshSystemState()
+        }
+
+        override fun onPackageAdded(packageName: String, user: UserHandle) {
+            refreshSystemState()
+        }
+
+        override fun onPackageChanged(packageName: String, user: UserHandle) {
+            refreshSystemState()
+        }
+
+        override fun onPackagesAvailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) {
+            refreshSystemState()
+        }
+
+        override fun onPackagesUnavailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) {
+            refreshSystemState()
+        }
+
+        override fun onShortcutsChanged(packageName: String, shortcuts: MutableList<ShortcutInfo>, user: UserHandle) {
+            viewModelScope.launch {
+                val currentPinned = _uiState.value.config.pinnedShortcuts
+                if (currentPinned.none { it.sourcePackage == packageName }) return@launch
+                var updatedAny = false
+                val updated = currentPinned.map { sc ->
+                    if (sc.isLegacy || sc.sourcePackage != packageName) return@map sc
+                    val match = shortcuts.firstOrNull { it.id == sc.shortcutId } ?: return@map sc
+                    val nextLabel = match.shortLabel?.toString()?.takeIf { it.isNotBlank() }
+                        ?: match.longLabel?.toString()?.takeIf { it.isNotBlank() }
+                        ?: sc.label
+                    if (nextLabel != sc.label) {
+                        updatedAny = true
+                        sc.copy(label = nextLabel)
+                    } else {
+                        sc
+                    }
+                }
+                if (updatedAny) {
+                    updateConfig { it.copy(pinnedShortcuts = updated) }
+                } else {
+                    rebuildMergedApps(_uiState.value.config.pinnedShortcuts)
+                }
+            }
+        }
+    }
+
     init {
+        runCatching {
+            launcherApps?.registerCallback(launcherAppsCallback, Handler(Looper.getMainLooper()))
+        }
         viewModelScope.launch {
             prefsRepo.configFlow.collect { config ->
+                val shortcutKeys = config.pinnedShortcuts.map { "${it.id}:${it.label}:${it.iconPath}" }
                 _uiState.update { it.copy(config = config) }
+                if (shortcutKeys != lastLoadedShortcutKeys && rawInstalledApps.isNotEmpty()) {
+                    rebuildMergedApps(config.pinnedShortcuts)
+                }
             }
         }
         refreshSystemState()
     }
 
-    fun refreshSystemState() {
+    override fun onCleared() {
+        runCatching { launcherApps?.unregisterCallback(launcherAppsCallback) }
+        super.onCleared()
+    }
+
+    private fun rebuildMergedApps(pinnedShortcuts: List<PinnedShortcut>) {
         viewModelScope.launch {
-            val isDefault = systemRepo.isDefaultHomeLauncher()
-            _uiState.update { it.copy(isDefaultLauncher = isDefault, isLoadingApps = it.installedApps.isEmpty()) }
-            val apps = systemRepo.loadInstalledApps()
-            val iconMap = com.example.ui.components.buildPolarizIconMap(apps)
+            val shortcutKeys = pinnedShortcuts.map { "${it.id}:${it.label}:${it.iconPath}" }
+            val shortcutApps = systemRepo.loadPinnedShortcutApps(pinnedShortcuts)
+            val merged = (rawInstalledApps + shortcutApps).sortedBy { it.label.lowercase() }
+            val iconMap = com.example.ui.components.buildPolarizIconMap(rawInstalledApps)
+            lastLoadedShortcutKeys = shortcutKeys
             _uiState.update {
                 it.copy(
-                    installedApps = apps,
+                    installedApps = merged,
                     polarizIconMap = iconMap,
                     isLoadingApps = false,
                     isDefaultLauncher = systemRepo.isDefaultHomeLauncher(),
@@ -145,11 +219,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun launchApp(app: InstalledApp) {
-        val launched = systemRepo.launchApp(app)
-        if (!launched) {
-            postFeedback("Unable to open ${app.label}")
+    fun refreshSystemState() {
+        viewModelScope.launch {
+            val isDefault = systemRepo.isDefaultHomeLauncher()
+            _uiState.update { it.copy(isDefaultLauncher = isDefault, isLoadingApps = it.installedApps.isEmpty()) }
+            rawInstalledApps = systemRepo.loadInstalledApps()
+            rebuildMergedApps(_uiState.value.config.pinnedShortcuts)
         }
+    }
+
+    fun launchApp(app: InstalledApp) {
+        systemRepo.launchApp(app)
     }
 
     fun openAppInfo(packageName: String) {
@@ -157,21 +237,33 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun uninstallApp(app: InstalledApp) {
-        if (app.isSystemApp) {
-            postFeedback("${app.label} is a system app — open App info to disable it")
+        val shortcut = app.shortcut
+        if (shortcut != null) {
+            deletePinnedShortcut(shortcut)
             return
         }
-        val started = systemRepo.uninstallApp(app.packageName)
-        if (!started) {
-            postFeedback("Unable to uninstall ${app.label}")
+        if (app.isSystemApp) return
+        systemRepo.uninstallApp(app.packageName)
+    }
+
+    private fun deletePinnedShortcut(shortcut: PinnedShortcut) {
+        viewModelScope.launch(Dispatchers.IO) {
+            PinnedShortcutStorage.deleteIcon(shortcut.iconPath)
+        }
+        updateConfig { current ->
+            current.copy(
+                pinnedShortcuts = current.pinnedShortcuts.filterNot { it.id == shortcut.id },
+                homeShortcuts = current.homeShortcuts.filterNot { it.uniqueKey == shortcut.uniqueKey },
+                pinnedPackages = current.pinnedPackages.filterNot { it == shortcut.uniqueKey },
+                homeFolders = current.homeFolders.map { folder ->
+                    folder.copy(appKeys = folder.appKeys.filterNot { it == shortcut.uniqueKey })
+                },
+            )
         }
     }
 
     fun shareApp(app: InstalledApp) {
-        val started = systemRepo.shareApp(app)
-        if (!started) {
-            postFeedback("Unable to share ${app.label}")
-        }
+        systemRepo.shareApp(app)
     }
 
     fun buildDefaultHomeIntent(): Intent? = systemRepo.buildDefaultHomeRequestIntent()
@@ -200,6 +292,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 existingHomeShortcuts = current.homeShortcuts,
                 existingHomePageCount = current.homePageCount,
                 existingPlacedWidgets = current.placedWidgets,
+                existingHasSeededDefaultDock = current.hasSeededDefaultDock,
+                existingPinnedShortcuts = current.pinnedShortcuts,
+                existingHomeFolders = current.homeFolders,
             )
         }
         _uiState.update { it.copy(previewPreset = null) }
@@ -276,27 +371,30 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         updateConfig { it.copy(accentHex = hex) }
     }
 
+    private fun dockEntryKey(app: InstalledApp): String =
+        if (app.shortcut != null) app.uniqueKey else app.packageName
+
     fun togglePinned(app: InstalledApp) {
-        val currentPinned = _uiState.value.homeApps.map { it.packageName }.toMutableList()
-        val wasPinned = currentPinned.contains(app.packageName) &&
-            _uiState.value.config.pinnedPackages.contains(app.packageName)
-        if (_uiState.value.config.pinnedPackages.isEmpty()) {
-            // Seed from currently shown apps before mutating so user feels predictable pinning
-            val next = if (app.packageName in currentPinned) {
-                currentPinned.filterNot { it == app.packageName }
-            } else {
-                listOf(app.packageName) + currentPinned.take(11)
+        val currentDock = _uiState.value.dockApps.map(::dockEntryKey).distinct()
+        val key = dockEntryKey(app)
+        val isCurrentlyInDock = key in currentDock
+        if (isCurrentlyInDock) {
+            val next = currentDock.filterNot { it == key }
+            updateConfig {
+                it.copy(
+                    pinnedPackages = next,
+                    hasSeededDefaultDock = true,
+                )
             }
-            updateConfig { it.copy(pinnedPackages = next.distinct()) }
-            postFeedback(if (app.packageName in next) "Pinned ${app.label}" else "Unpinned ${app.label}")
         } else {
-            val next = if (wasPinned) {
-                _uiState.value.config.pinnedPackages.filterNot { it == app.packageName }
-            } else {
-                _uiState.value.config.pinnedPackages + app.packageName
+            if (currentDock.size >= 5) return
+            val next = (currentDock + key).distinct().take(5)
+            updateConfig {
+                it.copy(
+                    pinnedPackages = next,
+                    hasSeededDefaultDock = true,
+                )
             }
-            updateConfig { it.copy(pinnedPackages = next.distinct()) }
-            postFeedback(if (wasPinned) "Unpinned ${app.label}" else "Pinned ${app.label}")
         }
     }
 
@@ -309,12 +407,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     ) {
         val cols = _uiState.value.config.gridColumns.coerceIn(4, 5)
         val safePage = targetPage.coerceAtLeast(0)
-        val maxRows = if (safePage == 0) HOME_PAGE0_ROWS else HOME_EXTRA_ROWS
+        val maxRows = HOME_EXTRA_ROWS
         val safeCol = targetCol.coerceIn(0, cols - 1)
         val safeRow = targetRow.coerceIn(0, maxRows - 1)
 
         updateConfig { current ->
             val mutable = current.homeShortcuts.toMutableList()
+            val folders = current.homeFolders.toMutableList()
+            val occupantFolderIndex = folders.indexOfFirst {
+                it.page == safePage && it.col == safeCol && it.row == safeRow
+            }
             val occupantIndex = mutable.indexOfFirst {
                 it.page == safePage && it.col == safeCol && it.row == safeRow &&
                     it.uniqueKey != app.uniqueKey
@@ -322,7 +424,19 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
             if (sourceShortcut != null) {
                 val srcIndex = mutable.indexOfFirst { it.uniqueKey == sourceShortcut.uniqueKey }
-                if (occupantIndex >= 0 && srcIndex >= 0) {
+                if (occupantFolderIndex >= 0 && srcIndex >= 0) {
+                    val folder = folders[occupantFolderIndex]
+                    folders[occupantFolderIndex] = folder.copy(
+                        page = sourceShortcut.page,
+                        col = sourceShortcut.col,
+                        row = sourceShortcut.row,
+                    )
+                    mutable[srcIndex] = sourceShortcut.copy(
+                        page = safePage,
+                        col = safeCol,
+                        row = safeRow,
+                    )
+                } else if (occupantIndex >= 0 && srcIndex >= 0) {
                     // Swap the two shortcuts cleanly
                     val occupant = mutable[occupantIndex]
                     mutable[occupantIndex] = occupant.copy(
@@ -348,15 +462,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     )
                 }
             } else {
-                // Dragged or added from App Menu
+                // Dragged or added from App Menu or Dock
                 mutable.removeAll { it.uniqueKey == app.uniqueKey }
                 val slotOccupied = mutable.any {
+                    it.page == safePage && it.col == safeCol && it.row == safeRow
+                } || folders.any {
                     it.page == safePage && it.col == safeCol && it.row == safeRow
                 }
                 val (finalPage, finalCol, finalRow) = if (!slotOccupied) {
                     Triple(safePage, safeCol, safeRow)
                 } else {
-                    findNearestFreeSlot(mutable, safePage, safeCol, safeRow, cols)
+                    findNearestFreeSlot(mutable, folders, safePage, safeCol, safeRow, cols)
                 }
                 mutable.add(
                     HomeShortcut(
@@ -371,11 +487,202 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             val maxUsedPage = maxOf(
                 current.homePageCount,
                 (mutable.maxOfOrNull { it.page } ?: 0) + 1,
+                (folders.maxOfOrNull { it.page } ?: 0) + 1,
             ).coerceIn(1, MAX_HOME_PAGES)
-            current.copy(homeShortcuts = mutable, homePageCount = maxUsedPage)
+            current.copy(homeShortcuts = mutable, homeFolders = folders, homePageCount = maxUsedPage)
         }
-        if (sourceShortcut == null) {
-            postFeedback("Placed ${app.label} on Home page ${safePage + 1}")
+    }
+
+    fun createHomeFolder(
+        page: Int,
+        preferredCol: Int? = null,
+        preferredRow: Int? = null,
+        name: String = "Folder",
+    ): String {
+        val current = _uiState.value.config
+        val cols = current.gridColumns.coerceIn(4, 5)
+        val safePage = page.coerceIn(0, MAX_HOME_PAGES - 1)
+        val targetCol = (preferredCol ?: 0).coerceIn(0, cols - 1)
+        val targetRow = (preferredRow ?: 0).coerceIn(0, HOME_EXTRA_ROWS - 1)
+        val slotTaken = current.homeShortcuts.any { it.page == safePage && it.col == targetCol && it.row == targetRow } ||
+            current.homeFolders.any { it.page == safePage && it.col == targetCol && it.row == targetRow }
+        val (finalPage, finalCol, finalRow) = if (!slotTaken) {
+            Triple(safePage, targetCol, targetRow)
+        } else {
+            findNearestFreeSlot(current.homeShortcuts, current.homeFolders, safePage, targetCol, targetRow, cols)
+        }
+        val newId = "folder_${UUID.randomUUID().toString().take(8)}"
+        val safeFolder = HomeFolder(
+            id = newId,
+            name = name.trim().ifBlank { "Folder" },
+            page = finalPage,
+            col = finalCol,
+            row = finalRow,
+            appKeys = emptyList(),
+        )
+        updateConfig { cfg ->
+            val maxPage = maxOf(cfg.homePageCount, finalPage + 1).coerceIn(1, MAX_HOME_PAGES)
+            cfg.copy(
+                homeFolders = cfg.homeFolders + safeFolder,
+                homePageCount = maxPage,
+            )
+        }
+        return newId
+    }
+
+    fun renameHomeFolder(folderId: String, newName: String) {
+        val trimmed = newName.trim().ifBlank { "Folder" }
+        updateConfig { current ->
+            current.copy(
+                homeFolders = current.homeFolders.map { folder ->
+                    if (folder.id == folderId) folder.copy(name = trimmed) else folder
+                },
+            )
+        }
+    }
+
+    fun setHomeFolderApps(folderId: String, appKeys: List<String>) {
+        val cleanKeys = appKeys.distinct()
+        updateConfig { current ->
+            current.copy(
+                homeFolders = current.homeFolders.map { folder ->
+                    if (folder.id == folderId) folder.copy(appKeys = cleanKeys) else folder
+                },
+            )
+        }
+    }
+
+    fun addAppToHomeFolder(
+        app: InstalledApp,
+        folderId: String,
+        sourceShortcut: HomeShortcut?,
+        removeFromDock: Boolean = false,
+    ) {
+        updateConfig { current ->
+            val updatedFolders = current.homeFolders.map { folder ->
+                if (folder.id == folderId) {
+                    if (app.uniqueKey in folder.appKeys) folder
+                    else folder.copy(appKeys = folder.appKeys + app.uniqueKey)
+                } else {
+                    folder
+                }
+            }
+            val updatedShortcuts = if (sourceShortcut != null) {
+                current.homeShortcuts.filterNot { it.uniqueKey == sourceShortcut.uniqueKey }
+            } else {
+                current.homeShortcuts
+            }
+            val updatedDock = if (removeFromDock) {
+                val entry = dockEntryKey(app)
+                current.pinnedPackages.filterNot { it == entry }
+            } else {
+                current.pinnedPackages
+            }
+            current.copy(
+                homeFolders = updatedFolders,
+                homeShortcuts = updatedShortcuts,
+                pinnedPackages = updatedDock,
+                hasSeededDefaultDock = if (removeFromDock) true else current.hasSeededDefaultDock,
+            )
+        }
+    }
+
+    fun removeAppFromFolder(folderId: String, appUniqueKey: String) {
+        updateConfig { current ->
+            current.copy(
+                homeFolders = current.homeFolders.map { folder ->
+                    if (folder.id == folderId) {
+                        folder.copy(appKeys = folder.appKeys.filterNot { it == appUniqueKey })
+                    } else {
+                        folder
+                    }
+                },
+            )
+        }
+    }
+
+    fun moveAppFromFolderToHome(folderId: String, app: InstalledApp, preferredPage: Int) {
+        updateConfig { current ->
+            val cols = current.gridColumns.coerceIn(4, 5)
+            val updatedFolders = current.homeFolders.map { folder ->
+                if (folder.id == folderId) {
+                    folder.copy(appKeys = folder.appKeys.filterNot { it == app.uniqueKey })
+                } else {
+                    folder
+                }
+            }
+            val mutableShortcuts = current.homeShortcuts.filterNot { it.uniqueKey == app.uniqueKey }.toMutableList()
+            val (page, col, row) = findNearestFreeSlot(
+                shortcuts = mutableShortcuts,
+                folders = updatedFolders,
+                startPage = preferredPage.coerceAtLeast(0),
+                preferredCol = 0,
+                preferredRow = 0,
+                cols = cols,
+            )
+            mutableShortcuts.add(
+                HomeShortcut(
+                    packageName = app.packageName,
+                    activityName = app.activityName,
+                    page = page,
+                    col = col,
+                    row = row,
+                ),
+            )
+            current.copy(
+                homeFolders = updatedFolders,
+                homeShortcuts = mutableShortcuts,
+                homePageCount = maxOf(current.homePageCount, page + 1).coerceIn(1, MAX_HOME_PAGES),
+            )
+        }
+    }
+
+    fun moveHomeFolder(
+        folderId: String,
+        targetPage: Int,
+        targetCol: Int,
+        targetRow: Int,
+    ) {
+        val cols = _uiState.value.config.gridColumns.coerceIn(4, 5)
+        val safePage = targetPage.coerceAtLeast(0)
+        val safeCol = targetCol.coerceIn(0, cols - 1)
+        val safeRow = targetRow.coerceIn(0, HOME_EXTRA_ROWS - 1)
+
+        updateConfig { current ->
+            val folders = current.homeFolders.toMutableList()
+            val shortcuts = current.homeShortcuts.toMutableList()
+            val srcIdx = folders.indexOfFirst { it.id == folderId }
+            if (srcIdx < 0) return@updateConfig current
+            val srcFolder = folders[srcIdx]
+
+            val occupantFolderIdx = folders.indexOfFirst {
+                it.id != folderId && it.page == safePage && it.col == safeCol && it.row == safeRow
+            }
+            val occupantShortcutIdx = shortcuts.indexOfFirst {
+                it.page == safePage && it.col == safeCol && it.row == safeRow
+            }
+
+            if (occupantFolderIdx >= 0) {
+                val other = folders[occupantFolderIdx]
+                folders[occupantFolderIdx] = other.copy(page = srcFolder.page, col = srcFolder.col, row = srcFolder.row)
+            } else if (occupantShortcutIdx >= 0) {
+                val other = shortcuts[occupantShortcutIdx]
+                shortcuts[occupantShortcutIdx] = other.copy(page = srcFolder.page, col = srcFolder.col, row = srcFolder.row)
+            }
+
+            folders[srcIdx] = srcFolder.copy(page = safePage, col = safeCol, row = safeRow)
+            val maxPage = maxOf(
+                current.homePageCount,
+                (folders.maxOfOrNull { it.page } ?: 0) + 1,
+                (shortcuts.maxOfOrNull { it.page } ?: 0) + 1,
+            ).coerceIn(1, MAX_HOME_PAGES)
+            current.copy(homeFolders = folders, homeShortcuts = shortcuts, homePageCount = maxPage)
+        }
+    }
+
+    fun removeHomeFolder(folderId: String) {
+        updateConfig { current ->
+            current.copy(homeFolders = current.homeFolders.filterNot { it.id == folderId })
         }
     }
 
@@ -400,11 +707,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     if (shortcut.page > pageIndex) shortcut.copy(page = shortcut.page - 1)
                     else shortcut
                 }
+            val shiftedFolders = current.homeFolders
+                .filterNot { it.page == pageIndex }
+                .map { folder ->
+                    if (folder.page > pageIndex) folder.copy(page = folder.page - 1)
+                    else folder
+                }
             val shiftedWidgets = current.placedWidgets
                 .filterNot { it.page == pageIndex }
                 .map { w -> if (w.page > pageIndex) w.copy(page = w.page - 1) else w }
             current.copy(
                 homeShortcuts = shifted,
+                homeFolders = shiftedFolders,
                 placedWidgets = shiftedWidgets,
                 homePageCount = (current.homePageCount - 1).coerceAtLeast(1),
             )
@@ -435,14 +749,24 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     ) {
         updateConfig { current ->
             val safePage = page.coerceAtLeast(0)
+            val clampedRows = spanRows.coerceIn(1, 3)
+            val initialHeight = when (clampedRows) {
+                1 -> 92f
+                3 -> 220f
+                else -> 152f
+            }
             val newWidget = PlacedWidget(
                 id = "sys_$appWidgetId",
                 type = WidgetType.SYSTEM,
                 page = safePage,
                 appWidgetId = appWidgetId,
-                spanRows = spanRows.coerceIn(1, 3),
+                spanRows = clampedRows,
                 providerPackage = providerPackage,
                 providerClass = providerClass,
+                widthFraction = 1f,
+                heightDp = initialHeight,
+                offsetXFraction = 0f,
+                offsetYFraction = 0f,
             )
             current.copy(
                 placedWidgets = current.placedWidgets.filterNot { it.id == newWidget.id } + newWidget,
@@ -451,6 +775,32 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             )
         }
         postFeedback("Widget added to page ${page + 1}")
+    }
+
+    fun updateWidgetTransform(
+        widgetId: String,
+        widthFraction: Float,
+        heightDp: Float,
+        offsetXFraction: Float,
+        offsetYFraction: Float,
+    ) {
+        updateConfig { current ->
+            current.copy(
+                placedWidgets = current.placedWidgets.map { w ->
+                    if (w.id == widgetId) {
+                        val safeW = widthFraction.coerceIn(0.4f, 1f)
+                        w.copy(
+                            widthFraction = safeW,
+                            heightDp = heightDp.coerceIn(64f, 420f),
+                            offsetXFraction = offsetXFraction.coerceIn(0f, (1f - safeW).coerceAtLeast(0f)),
+                            offsetYFraction = offsetYFraction.coerceIn(0f, 0.88f),
+                        )
+                    } else {
+                        w
+                    }
+                },
+            )
+        }
     }
 
     fun removeWidget(widget: PlacedWidget) {
@@ -480,26 +830,28 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun reorderDockApp(app: InstalledApp, targetIndex: Int) {
-        val currentVisible = _uiState.value.dockApps.map { it.packageName }.toMutableList()
-        val extraPinned = _uiState.value.homeApps.map { it.packageName }
-            .filterNot { it in currentVisible }
+        val currentVisible = _uiState.value.dockApps.map(::dockEntryKey).distinct().toMutableList()
         if (currentVisible.isEmpty()) return
-        val fromIndex = currentVisible.indexOf(app.packageName)
+        val fromIndex = currentVisible.indexOf(dockEntryKey(app))
         if (fromIndex < 0) return
         val clampedTarget = targetIndex.coerceIn(0, currentVisible.lastIndex)
         if (fromIndex == clampedTarget) return
         val moved = currentVisible.removeAt(fromIndex)
         currentVisible.add(clampedTarget, moved)
-        updateConfig { it.copy(pinnedPackages = (currentVisible + extraPinned).distinct()) }
+        updateConfig {
+            it.copy(
+                pinnedPackages = currentVisible.take(5),
+                hasSeededDefaultDock = true,
+            )
+        }
     }
 
     fun dropAppOnDock(app: InstalledApp, targetIndex: Int, sourceShortcut: HomeShortcut?) {
-        val currentDock = _uiState.value.dockApps.map { it.packageName }.toMutableList()
-        val extraPinned = _uiState.value.homeApps.map { it.packageName }
-            .filterNot { it in currentDock }
-        currentDock.remove(app.packageName)
+        val currentDock = _uiState.value.dockApps.map(::dockEntryKey).distinct().toMutableList()
+        val key = dockEntryKey(app)
+        currentDock.remove(key)
         val insertAt = targetIndex.coerceIn(0, currentDock.size.coerceAtMost(4))
-        currentDock.add(insertAt, app.packageName)
+        currentDock.add(insertAt, key)
         val cappedDock = currentDock.take(5)
         updateConfig { current ->
             val updatedShortcuts = if (sourceShortcut != null) {
@@ -508,11 +860,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 current.homeShortcuts
             }
             current.copy(
-                pinnedPackages = (cappedDock + extraPinned.filterNot { it in cappedDock }).distinct(),
+                pinnedPackages = cappedDock,
                 homeShortcuts = updatedShortcuts,
+                hasSeededDefaultDock = true,
             )
         }
-        postFeedback("Added ${app.label} to Dock")
     }
 
     fun moveDockAppToHome(
@@ -521,30 +873,35 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         targetCol: Int,
         targetRow: Int,
     ) {
-        val currentDock = _uiState.value.dockApps.map { it.packageName }
-        val nextPinned = currentDock.filterNot { it == app.packageName } +
-            _uiState.value.homeApps.map { it.packageName }.filterNot { it in currentDock || it == app.packageName }
-        updateConfig { it.copy(pinnedPackages = nextPinned.distinct()) }
+        val currentDock = _uiState.value.dockApps.map(::dockEntryKey).distinct()
+        val nextPinned = currentDock.filterNot { it == dockEntryKey(app) }
+        updateConfig {
+            it.copy(
+                pinnedPackages = nextPinned,
+                hasSeededDefaultDock = true,
+            )
+        }
         placeHomeShortcut(app, targetPage, targetCol, targetRow, sourceShortcut = null)
     }
 
     fun removeDockApp(app: InstalledApp) {
-        val currentDock = _uiState.value.dockApps.map { it.packageName }
-        val nextPinned = currentDock.filterNot { it == app.packageName } +
-            _uiState.value.homeApps.map { it.packageName }.filterNot { it in currentDock || it == app.packageName }
-        updateConfig { it.copy(pinnedPackages = nextPinned.distinct()) }
-        postFeedback("Removed ${app.label} from Dock")
+        val currentDock = _uiState.value.dockApps.map(::dockEntryKey).distinct()
+        val nextPinned = currentDock.filterNot { it == dockEntryKey(app) }
+        updateConfig {
+            it.copy(
+                pinnedPackages = nextPinned,
+                hasSeededDefaultDock = true,
+            )
+        }
     }
 
     fun addAppToHomePage(app: InstalledApp, preferredPage: Int) {
         val cols = _uiState.value.config.gridColumns.coerceIn(4, 5)
         val current = _uiState.value.config.homeShortcuts
+        val folders = _uiState.value.config.homeFolders
         val existing = current.firstOrNull { it.uniqueKey == app.uniqueKey }
-        if (existing != null) {
-            postFeedback("${app.label} is already on Home page ${existing.page + 1}")
-            return
-        }
-        val (page, col, row) = findNearestFreeSlot(current, preferredPage.coerceAtLeast(0), 0, 0, cols)
+        if (existing != null) return
+        val (page, col, row) = findNearestFreeSlot(current, folders, preferredPage.coerceAtLeast(0), 0, 0, cols)
         placeHomeShortcut(app, page, col, row, sourceShortcut = null)
     }
 
@@ -552,20 +909,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         updateConfig { current ->
             current.copy(homeShortcuts = current.homeShortcuts.filterNot { it.uniqueKey == shortcut.uniqueKey })
         }
-        if (appLabel != null) {
-            postFeedback("Removed $appLabel from Home")
-        }
     }
 
     private fun findNearestFreeSlot(
         shortcuts: List<HomeShortcut>,
+        folders: List<HomeFolder>,
         startPage: Int,
         preferredCol: Int,
         preferredRow: Int,
         cols: Int,
     ): Triple<Int, Int, Int> {
         for (page in startPage..(startPage + 4)) {
-            val rows = if (page == 0) HOME_PAGE0_ROWS else HOME_EXTRA_ROWS
+            val rows = HOME_EXTRA_ROWS
             val candidates = buildList {
                 for (r in 0 until rows) {
                     for (c in 0 until cols) {
@@ -580,12 +935,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 }
             }
             for ((c, r) in candidates) {
-                if (shortcuts.none { it.page == page && it.col == c && it.row == r }) {
+                val takenByShortcut = shortcuts.any { it.page == page && it.col == c && it.row == r }
+                val takenByFolder = folders.any { it.page == page && it.col == c && it.row == r }
+                if (!takenByShortcut && !takenByFolder) {
                     return Triple(page, c, r)
                 }
             }
         }
-        return Triple(startPage + 1, 0, 0)
+        return Triple((startPage + 1).coerceAtMost(MAX_HOME_PAGES - 1), 0, 0)
     }
 
     companion object {

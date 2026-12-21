@@ -149,148 +149,173 @@ fun ThemedClockWidget(
     val muted = fg.copy(alpha = 0.72f)
     val accent = parseHexColor(config.accentHex)
 
-    when (config.clockStyle) {
-        ClockStyle.EDITORIAL -> {
-            Column(modifier = modifier, horizontalAlignment = Alignment.Start) {
-                Text(
-                    text = dateLabel.uppercase(Locale.getDefault()),
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 11.sp,
-                    letterSpacing = 1.6.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = accent,
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "$hour:$minute",
-                    fontFamily = SpaceGroteskFontFamily,
-                    fontSize = 64.sp,
-                    lineHeight = 64.sp,
-                    letterSpacing = (-2.5).sp,
-                    fontWeight = FontWeight.Bold,
-                    color = fg,
-                )
-            }
-        }
+    androidx.compose.foundation.layout.BoxWithConstraints(
+        modifier = modifier,
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        val widthFactor = (maxWidth.value / 320f).coerceIn(0.42f, 1.35f)
+        val heightFactor = (maxHeight.value / 150f).coerceIn(0.42f, 1.65f)
+        val scale = minOf(widthFactor, heightFactor)
 
-        ClockStyle.STACKED -> {
-            Row(
-                modifier = modifier,
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
+        when (config.clockStyle) {
+            ClockStyle.EDITORIAL -> {
                 Column(horizontalAlignment = Alignment.Start) {
                     Text(
-                        text = hour,
+                        text = dateLabel.uppercase(Locale.getDefault()),
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = (11f * scale).coerceIn(8f, 18f).sp,
+                        letterSpacing = (1.6f * scale).coerceIn(0.6f, 2.4f).sp,
+                        fontWeight = FontWeight.Medium,
+                        color = accent,
+                        maxLines = 1,
+                    )
+                    Spacer(modifier = Modifier.height((2f * scale).dp))
+                    Text(
+                        text = "$hour:$minute",
                         fontFamily = SpaceGroteskFontFamily,
-                        fontSize = 54.sp,
-                        lineHeight = 48.sp,
+                        fontSize = (64f * scale).coerceIn(26f, 108f).sp,
+                        lineHeight = (64f * scale).coerceIn(26f, 108f).sp,
+                        letterSpacing = (-2.5f * scale).sp,
                         fontWeight = FontWeight.Bold,
                         color = fg,
-                    )
-                    Text(
-                        text = minute,
-                        fontFamily = SpaceGroteskFontFamily,
-                        fontSize = 54.sp,
-                        lineHeight = 48.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = accent,
+                        maxLines = 1,
                     )
                 }
-                Text(
-                    text = dateLabel.uppercase(Locale.getDefault()),
-                    fontFamily = PlusJakartaSansFontFamily,
-                    fontSize = 12.sp,
-                    letterSpacing = 1.2.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = muted,
-                    modifier = Modifier.padding(bottom = 8.dp),
-                )
             }
-        }
 
-        ClockStyle.MONO -> {
-            Column(
-                modifier = modifier
-                    .border(1.dp, fg.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
-                    .background(fg.copy(alpha = 0.06f), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalAlignment = Alignment.Start,
-            ) {
-                Text(
-                    text = "// $dateLabel",
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 11.sp,
-                    color = muted,
-                )
-                Text(
-                    text = "$hour:$minute",
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 42.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 2.sp,
-                    color = fg,
-                )
+            ClockStyle.STACKED -> {
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy((12f * scale).dp),
+                ) {
+                    Column(horizontalAlignment = Alignment.Start) {
+                        Text(
+                            text = hour,
+                            fontFamily = SpaceGroteskFontFamily,
+                            fontSize = (54f * scale).coerceIn(22f, 92f).sp,
+                            lineHeight = (48f * scale).coerceIn(20f, 82f).sp,
+                            fontWeight = FontWeight.Bold,
+                            color = fg,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = minute,
+                            fontFamily = SpaceGroteskFontFamily,
+                            fontSize = (54f * scale).coerceIn(22f, 92f).sp,
+                            lineHeight = (48f * scale).coerceIn(20f, 82f).sp,
+                            fontWeight = FontWeight.Bold,
+                            color = accent,
+                            maxLines = 1,
+                        )
+                    }
+                    Text(
+                        text = dateLabel.uppercase(Locale.getDefault()),
+                        fontFamily = PlusJakartaSansFontFamily,
+                        fontSize = (12f * scale).coerceIn(8f, 18f).sp,
+                        letterSpacing = (1.2f * scale).coerceIn(0.5f, 2f).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = muted,
+                        maxLines = 2,
+                        modifier = Modifier.padding(bottom = (8f * scale).dp),
+                    )
+                }
             }
-        }
 
-        ClockStyle.GLASS_PILL -> {
-            val cardShape = RoundedCornerShape(24.dp)
-            val glassBrush = if (lightForeground) {
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF6B9DD6).copy(alpha = 0.44f),
-                        Color(0xFF2E578A).copy(alpha = 0.56f),
-                    ),
-                )
-            } else {
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.72f),
-                        Color(0xFFDCEAF8).copy(alpha = 0.62f),
-                    ),
-                )
+            ClockStyle.MONO -> {
+                Column(
+                    modifier = Modifier
+                        .border(1.dp, fg.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
+                        .background(fg.copy(alpha = 0.06f), RoundedCornerShape(10.dp))
+                        .padding(
+                            horizontal = (16f * scale).coerceIn(8f, 28f).dp,
+                            vertical = (12f * scale).coerceIn(6f, 22f).dp,
+                        ),
+                    horizontalAlignment = Alignment.Start,
+                ) {
+                    Text(
+                        text = "// $dateLabel",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = (11f * scale).coerceIn(8f, 18f).sp,
+                        color = muted,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = "$hour:$minute",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = (42f * scale).coerceIn(20f, 78f).sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (2f * scale).sp,
+                        color = fg,
+                        maxLines = 1,
+                    )
+                }
             }
-            val rimBrush = if (lightForeground) {
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFFEAF5FF).copy(alpha = 0.72f),
-                        Color(0xFF8CC4F0).copy(alpha = 0.28f),
-                    ),
-                )
-            } else {
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.9f),
-                        Color(0xFF7CA4CC).copy(alpha = 0.35f),
-                    ),
-                )
-            }
-            Column(
-                modifier = modifier
-                    .clip(cardShape)
-                    .background(glassBrush)
-                    .border(1.2.dp, rimBrush, cardShape)
-                    .padding(horizontal = 26.dp, vertical = 20.dp),
-                horizontalAlignment = Alignment.Start,
-            ) {
-                Text(
-                    text = "$hour:$minute",
-                    fontFamily = SpaceGroteskFontFamily,
-                    fontSize = 54.sp,
-                    lineHeight = 56.sp,
-                    letterSpacing = (-1.5).sp,
-                    fontWeight = FontWeight.Medium,
-                    color = fg,
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = dateLabel,
-                    fontFamily = PlusJakartaSansFontFamily,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Normal,
-                    color = fg.copy(alpha = 0.88f),
-                )
+
+            ClockStyle.GLASS_PILL -> {
+                val cardShape = RoundedCornerShape((24f * scale).coerceIn(14f, 34f).dp)
+                val glassBrush = if (lightForeground) {
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFF6B9DD6).copy(alpha = 0.44f),
+                            Color(0xFF2E578A).copy(alpha = 0.56f),
+                        ),
+                    )
+                } else {
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.72f),
+                            Color(0xFFDCEAF8).copy(alpha = 0.62f),
+                        ),
+                    )
+                }
+                val rimBrush = if (lightForeground) {
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFFEAF5FF).copy(alpha = 0.72f),
+                            Color(0xFF8CC4F0).copy(alpha = 0.28f),
+                        ),
+                    )
+                } else {
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.9f),
+                            Color(0xFF7CA4CC).copy(alpha = 0.35f),
+                        ),
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(cardShape)
+                        .background(glassBrush)
+                        .border(1.2.dp, rimBrush, cardShape)
+                        .padding(
+                            horizontal = (24f * scale).coerceIn(10f, 38f).dp,
+                            vertical = (16f * scale).coerceIn(6f, 28f).dp,
+                        ),
+                    horizontalAlignment = Alignment.Start,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text = "$hour:$minute",
+                        fontFamily = SpaceGroteskFontFamily,
+                        fontSize = (54f * scale).coerceIn(22f, 92f).sp,
+                        lineHeight = (56f * scale).coerceIn(24f, 94f).sp,
+                        letterSpacing = (-1.5f * scale).sp,
+                        fontWeight = FontWeight.Medium,
+                        color = fg,
+                        maxLines = 1,
+                    )
+                    Spacer(modifier = Modifier.height((4f * scale).coerceIn(1f, 10f).dp))
+                    Text(
+                        text = dateLabel,
+                        fontFamily = PlusJakartaSansFontFamily,
+                        fontSize = (14f * scale).coerceIn(9f, 22f).sp,
+                        fontWeight = FontWeight.Normal,
+                        color = fg.copy(alpha = 0.88f),
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }

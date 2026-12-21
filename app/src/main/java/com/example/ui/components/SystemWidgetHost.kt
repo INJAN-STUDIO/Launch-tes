@@ -38,6 +38,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.OpenWith
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
@@ -221,6 +222,8 @@ fun SystemWidgetCard(
     appWidgetHost: AppWidgetHost?,
     onOpenOptions: () -> Unit,
     modifier: Modifier = Modifier,
+    widthDp: androidx.compose.ui.unit.Dp? = null,
+    heightDp: androidx.compose.ui.unit.Dp? = null,
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -231,7 +234,7 @@ fun SystemWidgetCard(
         }.getOrNull()
     }
     val shape = RoundedCornerShape(24.dp)
-    val cardHeight = when (widget.spanRows) {
+    val cardHeight = heightDp ?: when (widget.spanRows) {
         1 -> 92.dp
         3 -> 220.dp
         else -> 152.dp
@@ -270,16 +273,6 @@ fun SystemWidgetCard(
         modifier = modifier
             .fillMaxWidth()
             .height(cardHeight)
-            .clip(shape)
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF6B9DD6).copy(alpha = 0.22f),
-                        Color(0xFF1D3E6B).copy(alpha = 0.28f),
-                    ),
-                ),
-            )
-            .border(1.dp, Color.White.copy(alpha = 0.30f), shape)
             .testTag("system_widget_${widget.appWidgetId}"),
     ) {
         AndroidView(
@@ -307,10 +300,16 @@ fun SystemWidgetCard(
                 if (view is PolarizAppWidgetHostView) {
                     view.onLongPressListener = { latestOnOpenOptions() }
                 }
+                if (view is AppWidgetHostView && widthDp != null && heightDp != null) {
+                    val w = widthDp.value.toInt().coerceAtLeast(60)
+                    val h = heightDp.value.toInt().coerceAtLeast(60)
+                    runCatching {
+                        @Suppress("DEPRECATION")
+                        view.updateAppWidgetSize(null, w, h, w, h)
+                    }
+                }
             },
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(4.dp),
+            modifier = Modifier.fillMaxSize(),
         )
     }
 }
@@ -589,6 +588,7 @@ fun WidgetPickerSheet(
 fun WidgetActionsSheet(
     widget: PlacedWidget,
     onDismiss: () -> Unit,
+    onMoveAndResize: () -> Unit,
     onMoveToPage: (Int) -> Unit,
     onCustomizeClock: () -> Unit,
     onRemove: () -> Unit,
@@ -637,6 +637,18 @@ fun WidgetActionsSheet(
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.home_widget_move_resize)) },
+                leadingContent = { Icon(Icons.Outlined.OpenWith, contentDescription = null) },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                modifier = Modifier
+                    .clickable {
+                        onDismiss()
+                        onMoveAndResize()
+                    }
+                    .testTag("widget_action_move_resize"),
+            )
 
             if (widget.type == WidgetType.POLARIZ_CLOCK) {
                 ListItem(

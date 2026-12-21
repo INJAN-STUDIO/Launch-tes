@@ -335,6 +335,14 @@ private fun PolarizAtelierApp(
                                     .forEach { w -> runCatching { appWidgetHost?.deleteAppWidgetId(w.appWidgetId) } }
                                 viewModel.removeHomePage(pageIndex)
                             },
+                            onCreateFolder = viewModel::createHomeFolder,
+                            onRenameFolder = viewModel::renameHomeFolder,
+                            onSetFolderApps = viewModel::setHomeFolderApps,
+                            onAddAppToFolder = viewModel::addAppToHomeFolder,
+                            onRemoveAppFromFolder = viewModel::removeAppFromFolder,
+                            onMoveAppFromFolderToHome = viewModel::moveAppFromFolderToHome,
+                            onMoveFolder = viewModel::moveHomeFolder,
+                            onRemoveFolder = viewModel::removeHomeFolder,
                             onAddClockWidget = viewModel::addPolarizClockWidget,
                             onRequestAddSystemWidget = ::requestAddSystemWidget,
                             onRemoveWidget = { widget: PlacedWidget ->
@@ -344,6 +352,7 @@ private fun PolarizAtelierApp(
                                 viewModel.removeWidget(widget)
                             },
                             onMoveWidgetToPage = viewModel::moveWidgetToPage,
+                            onUpdateWidgetTransform = viewModel::updateWidgetTransform,
                             onSearchQueryChange = viewModel::updateSearchQuery,
                             onOpenSettings = { targetTab -> activeRoute = targetTab },
                         )

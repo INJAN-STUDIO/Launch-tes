@@ -36,16 +36,23 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.InstalledApp
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 enum class PolarizBadgeStyle {
     STANDARD,
     YOUTUBE,
+    DOWNLOADS,
+    CLOCK,
 }
 
 data class PolarizGlyphSpec(
@@ -67,9 +74,21 @@ private val polarizRules: List<PolarizRule> = listOf(
     PolarizRule(
         glyphId = "files",
         spec = PolarizGlyphSpec(Icons.Rounded.Folder, Color(0xFF56B8FF), Color(0xFF2174E0)),
-        exactLabels = setOf("files", "my files", "file manager", "downloads"),
+        exactLabels = setOf("files", "my files", "file manager"),
         exactPackages = setOf("com.google.android.apps.nbu.files", "com.android.documentsui"),
         packageSegments = setOf("documentsui", "myfiles"),
+    ),
+    PolarizRule(
+        glyphId = "downloads",
+        spec = PolarizGlyphSpec(
+            icon = Icons.Rounded.Folder,
+            topColor = Color(0xFF3FD8FF),
+            bottomColor = Color(0xFF1565D8),
+            style = PolarizBadgeStyle.DOWNLOADS,
+        ),
+        exactLabels = setOf("downloads", "download"),
+        exactPackages = setOf("com.android.providers.downloads.ui"),
+        packageSegments = setOf("downloads"),
     ),
     PolarizRule(
         glyphId = "browser",
@@ -144,7 +163,12 @@ private val polarizRules: List<PolarizRule> = listOf(
     ),
     PolarizRule(
         glyphId = "clock",
-        spec = PolarizGlyphSpec(Icons.Rounded.Schedule, Color(0xFF7FA3CC), Color(0xFF456691)),
+        spec = PolarizGlyphSpec(
+            icon = Icons.Rounded.Schedule,
+            topColor = Color(0xFF1C355C),
+            bottomColor = Color(0xFF0A162B),
+            style = PolarizBadgeStyle.CLOCK,
+        ),
         exactLabels = setOf("clock", "alarm"),
         exactPackages = setOf("com.google.android.deskclock", "com.android.deskclock"),
         packageSegments = setOf("deskclock"),
@@ -282,41 +306,188 @@ fun PolarizCustomIconBadge(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        if (spec.style == PolarizBadgeStyle.YOUTUBE) {
-            Canvas(
-                modifier = Modifier
-                    .size(iconSize * 0.68f)
-                    .semantics { this.contentDescription = contentDescription },
-            ) {
-                val pillW = size.width
-                val pillH = size.height * 0.70f
-                val pillTop = (size.height - pillH) / 2f
-                val corner = CornerRadius(pillH * 0.28f, pillH * 0.28f)
-                drawRoundRect(
-                    color = Color.White,
-                    topLeft = Offset(0f, pillTop),
-                    size = Size(pillW, pillH),
-                    cornerRadius = corner,
-                )
-                val cx = size.width * 0.52f
-                val cy = size.height * 0.5f
-                val triH = pillH * 0.44f
-                val triW = triH * 0.90f
-                val playPath = Path().apply {
-                    moveTo(cx - triW * 0.45f, cy - triH / 2f)
-                    lineTo(cx + triW * 0.55f, cy)
-                    lineTo(cx - triW * 0.45f, cy + triH / 2f)
-                    close()
+        when (spec.style) {
+            PolarizBadgeStyle.YOUTUBE -> {
+                Canvas(
+                    modifier = Modifier
+                        .size(iconSize * 0.68f)
+                        .semantics { this.contentDescription = contentDescription },
+                ) {
+                    val pillW = size.width
+                    val pillH = size.height * 0.70f
+                    val pillTop = (size.height - pillH) / 2f
+                    val corner = CornerRadius(pillH * 0.28f, pillH * 0.28f)
+                    drawRoundRect(
+                        color = Color.White,
+                        topLeft = Offset(0f, pillTop),
+                        size = Size(pillW, pillH),
+                        cornerRadius = corner,
+                    )
+                    val cx = size.width * 0.52f
+                    val cy = size.height * 0.5f
+                    val triH = pillH * 0.44f
+                    val triW = triH * 0.90f
+                    val playPath = Path().apply {
+                        moveTo(cx - triW * 0.45f, cy - triH / 2f)
+                        lineTo(cx + triW * 0.55f, cy)
+                        lineTo(cx - triW * 0.45f, cy + triH / 2f)
+                        close()
+                    }
+                    drawPath(path = playPath, color = Color(0xFFD90024))
                 }
-                drawPath(path = playPath, color = Color(0xFFD90024))
             }
-        } else {
-            Icon(
-                imageVector = spec.icon,
-                contentDescription = contentDescription,
-                tint = Color.White,
-                modifier = Modifier.size(iconSize * 0.56f),
-            )
+            PolarizBadgeStyle.DOWNLOADS -> {
+                Canvas(
+                    modifier = Modifier
+                        .size(iconSize * 0.64f)
+                        .semantics { this.contentDescription = contentDescription },
+                ) {
+                    val w = size.width
+                    val h = size.height
+                    val strokeW = w * 0.125f
+
+                    // Glowing tray base
+                    val trayPath = Path().apply {
+                        moveTo(w * 0.14f, h * 0.62f)
+                        lineTo(w * 0.14f, h * 0.80f)
+                        quadraticTo(w * 0.14f, h * 0.88f, w * 0.24f, h * 0.88f)
+                        lineTo(w * 0.76f, h * 0.88f)
+                        quadraticTo(w * 0.86f, h * 0.88f, w * 0.86f, h * 0.80f)
+                        lineTo(w * 0.86f, h * 0.62f)
+                    }
+                    drawPath(
+                        path = trayPath,
+                        color = Color.White.copy(alpha = 0.94f),
+                        style = Stroke(width = strokeW, cap = StrokeCap.Round),
+                    )
+
+                    // Bold downward arrow shaft + chevron
+                    drawLine(
+                        color = Color.White,
+                        start = Offset(w * 0.5f, h * 0.14f),
+                        end = Offset(w * 0.5f, h * 0.62f),
+                        strokeWidth = strokeW,
+                        cap = StrokeCap.Round,
+                    )
+                    val arrowHead = Path().apply {
+                        moveTo(w * 0.27f, h * 0.42f)
+                        lineTo(w * 0.5f, h * 0.65f)
+                        lineTo(w * 0.73f, h * 0.42f)
+                    }
+                    drawPath(
+                        path = arrowHead,
+                        color = Color.White,
+                        style = Stroke(width = strokeW, cap = StrokeCap.Round),
+                    )
+                }
+            }
+            PolarizBadgeStyle.CLOCK -> {
+                Canvas(
+                    modifier = Modifier
+                        .size(iconSize * 0.76f)
+                        .semantics { this.contentDescription = contentDescription },
+                ) {
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    val radius = size.minDimension * 0.46f
+
+                    // Crisp white translucent analog dial face
+                    drawCircle(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(Color(0xFFF6FAFF), Color(0xFFD8E8FA)),
+                        ),
+                        radius = radius,
+                        center = Offset(cx, cy),
+                    )
+                    // Subtle inner cyan halo ring
+                    drawCircle(
+                        color = Color(0xFF82E4FA).copy(alpha = 0.7f),
+                        radius = radius,
+                        center = Offset(cx, cy),
+                        style = Stroke(width = size.minDimension * 0.045f),
+                    )
+
+                    // 12 clean tick marks (bolder at 12, 3, 6, 9)
+                    for (i in 0 until 12) {
+                        val angleRad = (i * 30.0 - 90.0) * (PI / 180.0)
+                        val isCardinal = i % 3 == 0
+                        val outerR = radius * 0.86f
+                        val innerR = radius * if (isCardinal) 0.68f else 0.77f
+                        drawLine(
+                            color = if (isCardinal) Color(0xFF10243F) else Color(0xFF5A789B),
+                            start = Offset(
+                                x = cx + (cos(angleRad) * innerR).toFloat(),
+                                y = cy + (sin(angleRad) * innerR).toFloat(),
+                            ),
+                            end = Offset(
+                                x = cx + (cos(angleRad) * outerR).toFloat(),
+                                y = cy + (sin(angleRad) * outerR).toFloat(),
+                            ),
+                            strokeWidth = size.minDimension * if (isCardinal) 0.055f else 0.028f,
+                            cap = StrokeCap.Round,
+                        )
+                    }
+
+                    // Hour hand (10:10 style)
+                    val hourAngle = (305.0 - 90.0) * (PI / 180.0)
+                    drawLine(
+                        color = Color(0xFF0E2038),
+                        start = Offset(cx, cy),
+                        end = Offset(
+                            x = cx + (cos(hourAngle) * radius * 0.48f).toFloat(),
+                            y = cy + (sin(hourAngle) * radius * 0.48f).toFloat(),
+                        ),
+                        strokeWidth = size.minDimension * 0.072f,
+                        cap = StrokeCap.Round,
+                    )
+                    // Minute hand
+                    val minuteAngle = (58.0 - 90.0) * (PI / 180.0)
+                    drawLine(
+                        color = Color(0xFF0E2038),
+                        start = Offset(cx, cy),
+                        end = Offset(
+                            x = cx + (cos(minuteAngle) * radius * 0.68f).toFloat(),
+                            y = cy + (sin(minuteAngle) * radius * 0.68f).toFloat(),
+                        ),
+                        strokeWidth = size.minDimension * 0.052f,
+                        cap = StrokeCap.Round,
+                    )
+                    // Coral-cyan accent second hand
+                    val secondAngle = (182.0 - 90.0) * (PI / 180.0)
+                    drawLine(
+                        color = Color(0xFFFF5252),
+                        start = Offset(
+                            x = cx - (cos(secondAngle) * radius * 0.16f).toFloat(),
+                            y = cy - (sin(secondAngle) * radius * 0.16f).toFloat(),
+                        ),
+                        end = Offset(
+                            x = cx + (cos(secondAngle) * radius * 0.72f).toFloat(),
+                            y = cy + (sin(secondAngle) * radius * 0.72f).toFloat(),
+                        ),
+                        strokeWidth = size.minDimension * 0.028f,
+                        cap = StrokeCap.Round,
+                    )
+                    // Center pin
+                    drawCircle(
+                        color = Color(0xFF0E2038),
+                        radius = size.minDimension * 0.055f,
+                        center = Offset(cx, cy),
+                    )
+                    drawCircle(
+                        color = Color(0xFFFF5252),
+                        radius = size.minDimension * 0.028f,
+                        center = Offset(cx, cy),
+                    )
+                }
+            }
+            PolarizBadgeStyle.STANDARD -> {
+                Icon(
+                    imageVector = spec.icon,
+                    contentDescription = contentDescription,
+                    tint = Color.White,
+                    modifier = Modifier.size(iconSize * 0.56f),
+                )
+            }
         }
     }
 }

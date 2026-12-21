@@ -272,8 +272,12 @@ fun ThemesGalleryScreen(
     // Theme full preview sheet
     val preview = uiState.previewPreset
     if (preview != null) {
-        val previewConfig = remember(preview) {
-            ThemeCatalog.configFromPreset(preview, existingPinned = activeConfig.pinnedPackages)
+        val previewConfig = remember(preview, activeConfig.pinnedPackages, activeConfig.hasSeededDefaultDock) {
+            ThemeCatalog.configFromPreset(
+                preset = preview,
+                existingPinned = activeConfig.pinnedPackages,
+                existingHasSeededDefaultDock = activeConfig.hasSeededDefaultDock,
+            )
         }
         val isAlreadyActive = activeConfig.activeThemeId == preview.id
         ModalBottomSheet(

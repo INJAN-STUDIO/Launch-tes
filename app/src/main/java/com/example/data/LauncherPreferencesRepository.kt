@@ -38,6 +38,9 @@ class LauncherPreferencesRepository(private val context: Context) {
         val HOME_PAGE_COUNT = intPreferencesKey("home_page_count")
         val PLACED_WIDGETS = stringPreferencesKey("placed_widgets")
         val DEFAULT_WIDGETS_SEEDED = booleanPreferencesKey("default_widgets_seeded")
+        val DEFAULT_DOCK_SEEDED = booleanPreferencesKey("default_dock_seeded")
+        val PINNED_SHORTCUTS = stringPreferencesKey("pinned_shortcuts")
+        val HOME_FOLDERS = stringPreferencesKey("home_folders")
     }
 
     val configFlow: Flow<LauncherConfig> = context.atelierDataStore.data
@@ -47,6 +50,14 @@ class LauncherPreferencesRepository(private val context: Context) {
         }
         .map { prefs ->
             val defaultPreset = ThemeCatalog.presets.first()
+            val savedPinned = prefs[Keys.PINNED_PACKAGES]
+                ?.split(",")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.distinct()
+                ?.take(5)
+                ?: emptyList()
+            val dockSeeded = prefs[Keys.DEFAULT_DOCK_SEEDED] ?: savedPinned.isNotEmpty()
             LauncherConfig(
                 activeThemeId = prefs[Keys.ACTIVE_THEME_ID] ?: defaultPreset.id,
                 wallpaperId = prefs[Keys.WALLPAPER_ID] ?: defaultPreset.wallpaperId,
@@ -66,11 +77,7 @@ class LauncherPreferencesRepository(private val context: Context) {
                 accentHex = prefs[Keys.ACCENT_HEX] ?: defaultPreset.accentHex,
                 secondaryHex = prefs[Keys.SECONDARY_HEX] ?: defaultPreset.secondaryHex,
                 isDark = prefs[Keys.IS_DARK] ?: defaultPreset.isDark,
-                pinnedPackages = prefs[Keys.PINNED_PACKAGES]
-                    ?.split(",")
-                    ?.map { it.trim() }
-                    ?.filter { it.isNotEmpty() }
-                    ?: emptyList(),
+                pinnedPackages = savedPinned,
                 homeShortcuts = decodeShortcuts(prefs[Keys.HOME_SHORTCUTS]),
                 homePageCount = (prefs[Keys.HOME_PAGE_COUNT] ?: 2).coerceIn(1, 6),
                 placedWidgets = if (prefs[Keys.DEFAULT_WIDGETS_SEEDED] == true) {
@@ -79,6 +86,9 @@ class LauncherPreferencesRepository(private val context: Context) {
                     listOf(PlacedWidget.polarizClock(0))
                 },
                 hasSeededDefaultWidgets = prefs[Keys.DEFAULT_WIDGETS_SEEDED] ?: true,
+                hasSeededDefaultDock = dockSeeded,
+                pinnedShortcuts = decodePinnedShortcuts(prefs[Keys.PINNED_SHORTCUTS]),
+                homeFolders = decodeFolders(prefs[Keys.HOME_FOLDERS]),
             )
         }
 
@@ -102,11 +112,59 @@ class LauncherPreferencesRepository(private val context: Context) {
             prefs[Keys.ACCENT_HEX] = config.accentHex
             prefs[Keys.SECONDARY_HEX] = config.secondaryHex
             prefs[Keys.IS_DARK] = config.isDark
-            prefs[Keys.PINNED_PACKAGES] = config.pinnedPackages.joinToString(",")
+            prefs[Keys.PINNED_PACKAGES] = config.pinnedPackages.distinct().take(5).joinToString(",")
             prefs[Keys.HOME_SHORTCUTS] = encodeShortcuts(config.homeShortcuts)
             prefs[Keys.HOME_PAGE_COUNT] = config.homePageCount.coerceIn(1, 6)
             prefs[Keys.PLACED_WIDGETS] = encodeWidgets(config.placedWidgets)
             prefs[Keys.DEFAULT_WIDGETS_SEEDED] = true
+            prefs[Keys.DEFAULT_DOCK_SEEDED] = config.hasSeededDefaultDock
+            prefs[Keys.PINNED_SHORTCUTS] = encodePinnedShortcuts(config.pinnedShortcuts)
+            prefs[Keys.HOME_FOLDERS] = encodeFolders(config.homeFolders)
+        }
+    }
+
+    /**
+     * Atomically records a browser shortcut/PWA and places it on the first free
+     * Home screen cell (expanding up to 6 pages if needed). Safe to call from
+     * PinShortcutActivity or InstallShortcutReceiver while LauncherViewModel runs.
+     */
+    suspend fun addAndPlacePinnedShortcut(shortcut: PinnedShortcut) {
+        context.atelierDataStore.edit { prefs ->
+            val currentPinned = decodePinnedShortcuts(prefs[Keys.PINNED_SHORTCUTS])
+                .filterNot { it.id == shortcut.id }
+            val nextPinned = currentPinned + shortcut
+
+            val currentHome = decodeShortcuts(prefs[Keys.HOME_SHORTCUTS])
+            val currentFolders = decodeFolders(prefs[Keys.HOME_FOLDERS])
+            val alreadyOnHome = currentHome.any { it.uniqueKey == shortcut.uniqueKey }
+            val cols = (prefs[Keys.GRID_COLUMNS] ?: 4).coerceIn(4, 5)
+            val currentPageCount = (prefs[Keys.HOME_PAGE_COUNT] ?: 2).coerceIn(1, 6)
+
+            val nextHome: List<HomeShortcut>
+            val nextPageCount: Int
+            if (alreadyOnHome) {
+                nextHome = currentHome
+                nextPageCount = currentPageCount
+            } else {
+                val (page, col, row) = PinnedShortcutStorage.findFirstFreeHomeSlot(
+                    existing = currentHome,
+                    existingFolders = currentFolders,
+                    pageCount = currentPageCount,
+                    cols = cols,
+                )
+                nextHome = currentHome + HomeShortcut(
+                    packageName = shortcut.sourcePackage,
+                    activityName = shortcut.activityName,
+                    page = page,
+                    col = col,
+                    row = row,
+                )
+                nextPageCount = maxOf(currentPageCount, page + 1).coerceIn(1, 6)
+            }
+
+            prefs[Keys.PINNED_SHORTCUTS] = encodePinnedShortcuts(nextPinned)
+            prefs[Keys.HOME_SHORTCUTS] = encodeShortcuts(nextHome)
+            prefs[Keys.HOME_PAGE_COUNT] = nextPageCount
         }
     }
 
@@ -140,7 +198,7 @@ class LauncherPreferencesRepository(private val context: Context) {
 
     private fun encodeWidgets(widgets: List<PlacedWidget>): String =
         widgets.joinToString("\n") {
-            "${it.id}|${it.type.name}|${it.page}|${it.appWidgetId}|${it.spanRows}|${it.providerPackage}|${it.providerClass}"
+            "${it.id}|${it.type.name}|${it.page}|${it.appWidgetId}|${it.spanRows}|${it.providerPackage}|${it.providerClass}|${it.widthFraction}|${it.heightDp}|${it.offsetXFraction}|${it.offsetYFraction}"
         }
 
     private fun decodeWidgets(raw: String?): List<PlacedWidget> {
@@ -153,6 +211,16 @@ class LauncherPreferencesRepository(private val context: Context) {
                 val page = parts[2].toIntOrNull()?.coerceAtLeast(0) ?: 0
                 val appWidgetId = parts[3].toIntOrNull() ?: -1
                 val spanRows = parts[4].toIntOrNull()?.coerceIn(1, 4) ?: 2
+                val defaultHeight = when {
+                    type == WidgetType.POLARIZ_CLOCK -> 160f
+                    spanRows == 1 -> 92f
+                    spanRows >= 3 -> 220f
+                    else -> 152f
+                }
+                val widthFraction = parts.getOrNull(7)?.toFloatOrNull()?.coerceIn(0.4f, 1f) ?: 1f
+                val heightDp = parts.getOrNull(8)?.toFloatOrNull()?.coerceIn(64f, 420f) ?: defaultHeight
+                val offsetXFraction = parts.getOrNull(9)?.toFloatOrNull()?.coerceIn(0f, 0.6f) ?: 0f
+                val offsetYFraction = parts.getOrNull(10)?.toFloatOrNull()?.coerceIn(0f, 0.88f) ?: 0f
                 PlacedWidget(
                     id = parts[0],
                     type = type,
@@ -161,6 +229,101 @@ class LauncherPreferencesRepository(private val context: Context) {
                     spanRows = spanRows,
                     providerPackage = parts.getOrNull(5).orEmpty(),
                     providerClass = parts.getOrNull(6).orEmpty(),
+                    widthFraction = widthFraction,
+                    heightDp = heightDp,
+                    offsetXFraction = offsetXFraction,
+                    offsetYFraction = offsetYFraction,
+                )
+            }
+            .distinctBy { it.id }
+            .toList()
+    }
+
+    private fun encodePinnedShortcuts(shortcuts: List<PinnedShortcut>): String =
+        shortcuts.joinToString("\n") { sc ->
+            listOf(
+                sc.id,
+                sc.sourcePackage,
+                b64Encode(sc.shortcutId),
+                b64Encode(sc.legacyIntentUri),
+                b64Encode(sc.label),
+                b64Encode(sc.iconPath),
+                if (sc.isLegacy) "1" else "0",
+            ).joinToString("|")
+        }
+
+    private fun decodePinnedShortcuts(raw: String?): List<PinnedShortcut> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return raw.lineSequence()
+            .mapNotNull { line ->
+                val parts = line.split("|")
+                if (parts.size < 7) return@mapNotNull null
+                val id = parts[0].takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val pkg = parts[1].takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                PinnedShortcut(
+                    id = id,
+                    sourcePackage = pkg,
+                    shortcutId = b64Decode(parts[2]),
+                    legacyIntentUri = b64Decode(parts[3]),
+                    label = b64Decode(parts[4]).ifBlank { "Web Shortcut" },
+                    iconPath = b64Decode(parts[5]),
+                    isLegacy = parts[6] == "1",
+                )
+            }
+            .distinctBy { it.id }
+            .toList()
+    }
+
+    private fun b64Encode(value: String): String =
+        android.util.Base64.encodeToString(
+            value.toByteArray(Charsets.UTF_8),
+            android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP,
+        )
+
+    private fun b64Decode(encoded: String): String = runCatching {
+        if (encoded.isEmpty()) ""
+        else String(
+            android.util.Base64.decode(encoded, android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP),
+            Charsets.UTF_8,
+        )
+    }.getOrDefault("")
+
+    private fun encodeFolders(folders: List<HomeFolder>): String =
+        folders.joinToString("\n") { f ->
+            val encodedApps = f.appKeys.joinToString(",") { b64Encode(it) }
+            listOf(
+                f.id,
+                b64Encode(f.name),
+                f.page.toString(),
+                f.col.toString(),
+                f.row.toString(),
+                encodedApps,
+            ).joinToString("|")
+        }
+
+    private fun decodeFolders(raw: String?): List<HomeFolder> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return raw.lineSequence()
+            .mapNotNull { line ->
+                val parts = line.split("|")
+                if (parts.size < 6) return@mapNotNull null
+                val id = parts[0].takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val page = parts[2].toIntOrNull()?.coerceAtLeast(0) ?: return@mapNotNull null
+                val col = parts[3].toIntOrNull()?.coerceAtLeast(0) ?: return@mapNotNull null
+                val row = parts[4].toIntOrNull()?.coerceAtLeast(0) ?: return@mapNotNull null
+                val appKeys = parts[5]
+                    .split(",")
+                    .filter { it.isNotBlank() }
+                    .map { b64Decode(it) }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                HomeFolder(
+                    id = id,
+                    name = b64Decode(parts[1]).ifBlank { "Folder" },
+                    page = page,
+                    col = col,
+                    row = row,
+                    appKeys = appKeys,
                 )
             }
             .distinctBy { it.id }

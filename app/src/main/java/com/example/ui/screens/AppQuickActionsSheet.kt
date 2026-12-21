@@ -87,7 +87,7 @@ fun AppQuickActionsSheet(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = app.packageName,
+                        text = if (app.shortcut != null) "Web shortcut · ${app.packageName}" else app.packageName,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -98,7 +98,7 @@ fun AppQuickActionsSheet(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             ListItem(
-                headlineContent = { Text("Open app") },
+                headlineContent = { Text(if (app.shortcut != null) "Open shortcut" else "Open app") },
                 leadingContent = { Icon(Icons.Rounded.OpenInNew, contentDescription = null) },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 modifier = Modifier
@@ -169,11 +169,15 @@ fun AppQuickActionsSheet(
                     .testTag("app_action_share"),
             )
 
-            if (!app.isSystemApp) {
+            if (!app.isSystemApp || app.shortcut != null) {
                 ListItem(
                     headlineContent = {
                         Text(
-                            text = stringResource(R.string.action_uninstall),
+                            text = if (app.shortcut != null) {
+                                stringResource(R.string.action_delete_shortcut)
+                            } else {
+                                stringResource(R.string.action_uninstall)
+                            },
                             color = MaterialTheme.colorScheme.error,
                         )
                     },
@@ -194,17 +198,19 @@ fun AppQuickActionsSheet(
                 )
             }
 
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.action_app_info)) },
-                leadingContent = { Icon(Icons.Outlined.Info, contentDescription = null) },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                modifier = Modifier
-                    .clickable {
-                        onDismiss()
-                        onOpenAppInfo()
-                    }
-                    .testTag("app_action_info"),
-            )
+            if (app.shortcut == null) {
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.action_app_info)) },
+                    leadingContent = { Icon(Icons.Outlined.Info, contentDescription = null) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier
+                        .clickable {
+                            onDismiss()
+                            onOpenAppInfo()
+                        }
+                        .testTag("app_action_info"),
+                )
+            }
         }
     }
 }

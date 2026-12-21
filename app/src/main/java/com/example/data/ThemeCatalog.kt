@@ -36,6 +36,12 @@ object ThemeCatalog {
             resId = R.drawable.img_wall_cobalt,
             isDarkBackdrop = true,
         ),
+        WallpaperAsset.DrawableAsset(
+            id = "wall_glacier_dusk",
+            title = "Glacier Dusk",
+            resId = R.drawable.img_wall_glacier_dusk,
+            isDarkBackdrop = true,
+        ),
         WallpaperAsset.GradientAsset(
             id = "wall_paper_mono",
             title = "Warm Paper",
@@ -194,6 +200,9 @@ object ThemeCatalog {
         existingHomeShortcuts: List<HomeShortcut> = emptyList(),
         existingHomePageCount: Int = 2,
         existingPlacedWidgets: List<PlacedWidget> = listOf(PlacedWidget.polarizClock(0)),
+        existingHasSeededDefaultDock: Boolean = false,
+        existingPinnedShortcuts: List<PinnedShortcut> = emptyList(),
+        existingHomeFolders: List<HomeFolder> = emptyList(),
     ): LauncherConfig =
         LauncherConfig(
             activeThemeId = preset.id,
@@ -210,10 +219,13 @@ object ThemeCatalog {
             accentHex = preset.accentHex,
             secondaryHex = preset.secondaryHex,
             isDark = preset.isDark,
-            pinnedPackages = existingPinned,
+            pinnedPackages = existingPinned.distinct().take(5),
             homeShortcuts = existingHomeShortcuts,
             homePageCount = existingHomePageCount.coerceIn(1, 6),
             placedWidgets = existingPlacedWidgets,
             hasSeededDefaultWidgets = true,
+            hasSeededDefaultDock = existingHasSeededDefaultDock,
+            pinnedShortcuts = existingPinnedShortcuts,
+            homeFolders = existingHomeFolders,
         )
 }

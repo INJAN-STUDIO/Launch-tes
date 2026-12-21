@@ -105,6 +105,15 @@ data class HomeShortcut(
     val uniqueKey: String get() = "$packageName/$activityName"
 }
 
+data class HomeFolder(
+    val id: String,
+    val name: String,
+    val page: Int,
+    val col: Int,
+    val row: Int,
+    val appKeys: List<String> = emptyList(),
+)
+
 enum class WidgetType {
     POLARIZ_CLOCK,
     SYSTEM,
@@ -118,6 +127,10 @@ data class PlacedWidget(
     val spanRows: Int = 2,
     val providerPackage: String = "",
     val providerClass: String = "",
+    val widthFraction: Float = 1f,
+    val heightDp: Float = 152f,
+    val offsetXFraction: Float = 0f,
+    val offsetYFraction: Float = 0f,
 ) {
     companion object {
         const val POLARIZ_CLOCK_ID = "polariz_clock"
@@ -127,8 +140,25 @@ data class PlacedWidget(
             type = WidgetType.POLARIZ_CLOCK,
             page = page,
             spanRows = 2,
+            widthFraction = 1f,
+            heightDp = 160f,
+            offsetXFraction = 0f,
+            offsetYFraction = 0f,
         )
     }
+}
+
+data class PinnedShortcut(
+    val id: String,
+    val sourcePackage: String,
+    val shortcutId: String = "",
+    val legacyIntentUri: String = "",
+    val label: String,
+    val iconPath: String = "",
+    val isLegacy: Boolean = false,
+) {
+    val activityName: String get() = "shortcut:$id"
+    val uniqueKey: String get() = "$sourcePackage/$activityName"
 }
 
 data class LauncherConfig(
@@ -151,6 +181,9 @@ data class LauncherConfig(
     val homePageCount: Int = 2,
     val placedWidgets: List<PlacedWidget> = listOf(PlacedWidget.polarizClock(0)),
     val hasSeededDefaultWidgets: Boolean = true,
+    val hasSeededDefaultDock: Boolean = false,
+    val pinnedShortcuts: List<PinnedShortcut> = emptyList(),
+    val homeFolders: List<HomeFolder> = emptyList(),
 )
 
 data class InstalledApp(
@@ -159,6 +192,7 @@ data class InstalledApp(
     val label: String,
     val icon: Drawable?,
     val isSystemApp: Boolean = false,
+    val shortcut: PinnedShortcut? = null,
 ) {
     val uniqueKey: String get() = "$packageName/$activityName"
 }

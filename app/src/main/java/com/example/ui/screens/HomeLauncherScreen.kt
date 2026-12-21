@@ -24,6 +24,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -46,6 +47,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Widgets
@@ -95,6 +97,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.HomeFolder
 import com.example.data.HomeShortcut
 import com.example.data.InstalledApp
 import com.example.data.LauncherConfig
@@ -103,8 +106,13 @@ import com.example.data.WidgetType
 import com.example.data.parseHexColor
 import com.example.ui.LauncherUiState
 import com.example.ui.LauncherViewModel
+import com.example.ui.components.ExpandedFolderOverlay
+import com.example.ui.components.FolderActionsSheet
+import com.example.ui.components.FolderAppPickerSheet
 import com.example.ui.components.HomeFloatingDock
+import com.example.ui.components.HomeFolderIcon
 import com.example.ui.components.PolarizGlyphSpec
+import com.example.ui.components.ResizableMovableWidgetBox
 import com.example.ui.components.SystemWidgetCard
 import com.example.ui.components.SystemWidgetOption
 import com.example.ui.components.ThemedAppIcon
@@ -125,11 +133,13 @@ import kotlin.math.roundToInt
 private enum class DragSource {
     APP_MENU,
     HOME_GRID,
+    HOME_FOLDER,
     DOCK,
 }
 
 private data class ActiveDrag(
-    val app: InstalledApp,
+    val app: InstalledApp?,
+    val folder: HomeFolder?,
     val source: DragSource,
     val sourceShortcut: HomeShortcut?,
     val pointerInRoot: Offset,
@@ -162,10 +172,19 @@ fun HomeLauncherScreen(
     onRemoveDockApp: (InstalledApp) -> Unit,
     onAddHomePage: () -> Int,
     onRemoveHomePage: (Int) -> Unit,
+    onCreateFolder: (Int, Int?, Int?, String) -> String,
+    onRenameFolder: (String, String) -> Unit,
+    onSetFolderApps: (String, List<String>) -> Unit,
+    onAddAppToFolder: (InstalledApp, String, HomeShortcut?, Boolean) -> Unit,
+    onRemoveAppFromFolder: (String, String) -> Unit,
+    onMoveAppFromFolderToHome: (String, InstalledApp, Int) -> Unit,
+    onMoveFolder: (String, Int, Int, Int) -> Unit,
+    onRemoveFolder: (String) -> Unit,
     onAddClockWidget: (Int) -> Unit,
     onRequestAddSystemWidget: (SystemWidgetOption, Int) -> Unit,
     onRemoveWidget: (PlacedWidget) -> Unit,
     onMoveWidgetToPage: (PlacedWidget, Int) -> Unit,
+    onUpdateWidgetTransform: (String, Float, Float, Float, Float) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onOpenSettings: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -183,10 +202,16 @@ fun HomeLauncherScreen(
     var actionApp by remember { mutableStateOf<InstalledApp?>(null) }
     var activeDrag by remember { mutableStateOf<ActiveDrag?>(null) }
     var showPageOptionsSheet by remember { mutableStateOf(false) }
+    var longPressedCell by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var confirmRemovePageIndex by remember { mutableStateOf<Int?>(null) }
     var showWidgetPicker by remember { mutableStateOf(false) }
     var selectedWidget by remember { mutableStateOf<PlacedWidget?>(null) }
+    var editingWidgetId by remember { mutableStateOf<String?>(null) }
     var systemWidgetOptions by remember { mutableStateOf<List<SystemWidgetOption>>(emptyList()) }
+    var openFolderId by remember { mutableStateOf<String?>(null) }
+    var startRenamingFolder by remember { mutableStateOf(false) }
+    var folderPickerId by remember { mutableStateOf<String?>(null) }
+    var folderActionsTarget by remember { mutableStateOf<HomeFolder?>(null) }
 
     var rootPosition by remember { mutableStateOf(Offset.Zero) }
     var rootWidthPx by remember { mutableStateOf(0f) }
@@ -196,8 +221,9 @@ fun HomeLauncherScreen(
 
     val cols = config.gridColumns.coerceIn(4, 5)
     val maxShortcutPage = config.homeShortcuts.maxOfOrNull { it.page } ?: 0
+    val maxFolderPage = config.homeFolders.maxOfOrNull { it.page } ?: 0
     val maxWidgetPage = config.placedWidgets.maxOfOrNull { it.page } ?: 0
-    val basePageCount = maxOf(config.homePageCount, maxShortcutPage + 1, maxWidgetPage + 1)
+    val basePageCount = maxOf(config.homePageCount, maxShortcutPage + 1, maxFolderPage + 1, maxWidgetPage + 1)
         .coerceIn(1, LauncherViewModel.MAX_HOME_PAGES)
     val pageCount = if (activeDrag != null && basePageCount < LauncherViewModel.MAX_HOME_PAGES) {
         basePageCount + 1
@@ -213,16 +239,14 @@ fun HomeLauncherScreen(
         }
     }
 
-    fun rowsForPage(page: Int): Int {
-        val pageWidgets = config.placedWidgets.filter { it.page == page }
-        if (pageWidgets.isEmpty()) return LauncherViewModel.HOME_EXTRA_ROWS
-        val usedRows = pageWidgets.sumOf { it.spanRows }
-        return (LauncherViewModel.HOME_EXTRA_ROWS - usedRows).coerceIn(2, 4)
+    fun rowsForPage(@Suppress("UNUSED_PARAMETER") page: Int): Int {
+        return LauncherViewModel.HOME_EXTRA_ROWS
     }
 
     fun requestRemovePage(pageIndex: Int) {
         if (pageIndex <= 0 || basePageCount <= 1) return
         val hasItems = config.homeShortcuts.any { it.page == pageIndex } ||
+            config.homeFolders.any { it.page == pageIndex } ||
             config.placedWidgets.any { it.page == pageIndex }
         if (hasItems) {
             confirmRemovePageIndex = pageIndex
@@ -242,10 +266,12 @@ fun HomeLauncherScreen(
     fun resolveDragTarget(rawRootPos: Offset, current: ActiveDrag): ActiveDrag {
         val page = pagerState.currentPage.coerceIn(0, pageCount - 1)
         val rows = rowsForPage(page)
-        val canRemove = current.source == DragSource.HOME_GRID || current.source == DragSource.DOCK
+        val canRemove = current.source == DragSource.HOME_GRID ||
+            current.source == DragSource.HOME_FOLDER ||
+            current.source == DragSource.DOCK
         val isOverRemove = canRemove && removeZoneRect?.inflate(24f)?.contains(rawRootPos) == true
         val dockRect = dockBounds
-        val isOverDock = !isOverRemove && dockRect?.inflate(14f)?.contains(rawRootPos) == true
+        val isOverDock = current.folder == null && !isOverRemove && dockRect?.inflate(14f)?.contains(rawRootPos) == true
         val hoverDockIndex = if (isOverDock && dockRect != null) {
             val slotCount = uiState.dockApps.size.coerceAtLeast(1)
             val relX = (rawRootPos.x - dockRect.left).coerceIn(0f, dockRect.width - 1f)
@@ -297,12 +323,34 @@ fun HomeLauncherScreen(
         }
         val initial = ActiveDrag(
             app = app,
+            folder = null,
             source = source,
             sourceShortcut = sourceShortcut,
             pointerInRoot = rootPos,
             hoverPage = pagerState.currentPage,
             hoverCol = 0,
             hoverRow = 0,
+            hoverDockIndex = 0,
+            isOverGrid = false,
+            isOverDock = false,
+            isOverRemove = false,
+        )
+        activeDrag = resolveDragTarget(rootPos, initial)
+    }
+
+    fun startFolderDrag(
+        folder: HomeFolder,
+        rootPos: Offset,
+    ) {
+        val initial = ActiveDrag(
+            app = null,
+            folder = folder,
+            source = DragSource.HOME_FOLDER,
+            sourceShortcut = null,
+            pointerInRoot = rootPos,
+            hoverPage = pagerState.currentPage,
+            hoverCol = folder.col,
+            hoverRow = folder.row,
             hoverDockIndex = 0,
             isOverGrid = false,
             isOverDock = false,
@@ -322,25 +370,49 @@ fun HomeLauncherScreen(
         if (drag.source == DragSource.APP_MENU && uiState.searchQuery.isNotEmpty()) {
             onSearchQueryChange("")
         }
+        val draggedFolder = drag.folder
+        if (draggedFolder != null) {
+            when {
+                drag.isOverRemove -> onRemoveFolder(draggedFolder.id)
+                drag.isOverGrid -> onMoveFolder(draggedFolder.id, drag.hoverPage, drag.hoverCol, drag.hoverRow)
+            }
+            return
+        }
+        val draggedApp = drag.app ?: return
+        val hoverFolder = if (drag.isOverGrid) {
+            config.homeFolders.firstOrNull {
+                it.page == drag.hoverPage && it.col == drag.hoverCol && it.row == drag.hoverRow
+            }
+        } else {
+            null
+        }
         when {
             drag.isOverRemove && drag.source == DragSource.HOME_GRID && drag.sourceShortcut != null -> {
-                onRemoveShortcut(drag.sourceShortcut, drag.app.label)
+                onRemoveShortcut(drag.sourceShortcut, draggedApp.label)
             }
             drag.isOverRemove && drag.source == DragSource.DOCK -> {
-                onRemoveDockApp(drag.app)
+                onRemoveDockApp(draggedApp)
             }
             drag.isOverDock && drag.source == DragSource.DOCK -> {
-                onReorderDockApp(drag.app, drag.hoverDockIndex)
+                onReorderDockApp(draggedApp, drag.hoverDockIndex)
             }
             drag.isOverDock -> {
-                onDropAppOnDock(drag.app, drag.hoverDockIndex, drag.sourceShortcut)
+                onDropAppOnDock(draggedApp, drag.hoverDockIndex, drag.sourceShortcut)
+            }
+            hoverFolder != null -> {
+                onAddAppToFolder(
+                    draggedApp,
+                    hoverFolder.id,
+                    drag.sourceShortcut,
+                    drag.source == DragSource.DOCK,
+                )
             }
             drag.isOverGrid && drag.source == DragSource.DOCK -> {
-                onMoveDockAppToHome(drag.app, drag.hoverPage, drag.hoverCol, drag.hoverRow)
+                onMoveDockAppToHome(draggedApp, drag.hoverPage, drag.hoverCol, drag.hoverRow)
             }
             drag.isOverGrid -> {
                 onPlaceShortcut(
-                    drag.app,
+                    draggedApp,
                     drag.hoverPage,
                     drag.hoverCol,
                     drag.hoverRow,
@@ -381,7 +453,7 @@ fun HomeLauncherScreen(
     }
 
     val blurRadius by animateDpAsState(
-        targetValue = if (showAppMenu) 22.dp else 0.dp,
+        targetValue = if (showAppMenu || openFolderId != null) 22.dp else 0.dp,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "home_blur",
     )
@@ -406,14 +478,24 @@ fun HomeLauncherScreen(
                 showPageOptionsSheet ||
                 confirmRemovePageIndex != null ||
                 showWidgetPicker ||
-                selectedWidget != null
+                selectedWidget != null ||
+                editingWidgetId != null ||
+                openFolderId != null ||
+                folderPickerId != null ||
+                folderActionsTarget != null
             focusManager.clearFocus()
             showAppMenu = false
             actionApp = null
             showPageOptionsSheet = false
+            longPressedCell = null
             confirmRemovePageIndex = null
             showWidgetPicker = false
             selectedWidget = null
+            editingWidgetId = null
+            openFolderId = null
+            startRenamingFolder = false
+            folderPickerId = null
+            folderActionsTarget = null
             activeDrag = null
             if (uiState.searchQuery.isNotEmpty()) {
                 onSearchQueryChange("")
@@ -424,9 +506,18 @@ fun HomeLauncherScreen(
         }
     }
 
-    BackHandler(enabled = showAppMenu) {
-        showAppMenu = false
-        onSearchQueryChange("")
+    BackHandler(enabled = showAppMenu || editingWidgetId != null || openFolderId != null) {
+        when {
+            openFolderId != null -> {
+                openFolderId = null
+                startRenamingFolder = false
+            }
+            editingWidgetId != null -> editingWidgetId = null
+            else -> {
+                showAppMenu = false
+                onSearchQueryChange("")
+            }
+        }
     }
 
     Box(
@@ -436,8 +527,8 @@ fun HomeLauncherScreen(
                 rootPosition = coords.positionInRoot()
                 rootWidthPx = coords.size.width.toFloat()
             }
-            .pointerInput(showAppMenu, activeDrag != null) {
-                if (showAppMenu || activeDrag != null) return@pointerInput
+            .pointerInput(showAppMenu, activeDrag != null, editingWidgetId != null, openFolderId != null) {
+                if (showAppMenu || activeDrag != null || editingWidgetId != null || openFolderId != null) return@pointerInput
                 val longPressMs = viewConfiguration.longPressTimeoutMillis
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -478,7 +569,7 @@ fun HomeLauncherScreen(
                 .padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // Top-right "Remove" drop zone when dragging an app from Home Grid or Dock
+            // Top-right "Remove" drop zone when dragging an app/folder, or "Done" pill when resizing/moving a widget
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -487,7 +578,32 @@ fun HomeLauncherScreen(
                 contentAlignment = Alignment.CenterEnd,
             ) {
                 val showRemovePill = activeDrag?.source == DragSource.HOME_GRID ||
+                    activeDrag?.source == DragSource.HOME_FOLDER ||
                     activeDrag?.source == DragSource.DOCK
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = editingWidgetId != null && !showRemovePill,
+                    enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.88f),
+                    exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.88f),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(CircleShape)
+                            .background(PolarizCyan)
+                            .clickable { editingWidgetId = null }
+                            .padding(horizontal = 22.dp)
+                            .testTag("widget_edit_done_button"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.action_done),
+                            fontFamily = PlusJakartaSansFontFamily,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF0A1D36),
+                        )
+                    }
+                }
                 androidx.compose.animation.AnimatedVisibility(
                     visible = showRemovePill,
                     enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.88f),
@@ -532,7 +648,7 @@ fun HomeLauncherScreen(
             // Swipeable multi-page Home workspace
             HorizontalPager(
                 state = pagerState,
-                userScrollEnabled = activeDrag == null,
+                userScrollEnabled = activeDrag == null && editingWidgetId == null && openFolderId == null,
                 beyondViewportPageCount = 5,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -545,134 +661,183 @@ fun HomeLauncherScreen(
                 val pageShortcuts = remember(config.homeShortcuts, page) {
                     config.homeShortcuts.filter { it.page == page }
                 }
+                val pageFolders = remember(config.homeFolders, page) {
+                    config.homeFolders.filter { it.page == page }
+                }
                 val rows = rowsForPage(page)
 
-                Column(
+                BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                        .padding(horizontal = 4.dp)
+                        .onGloballyPositioned { coords ->
+                            pageGridBounds[page] = coords.boundsInRoot()
+                        },
                 ) {
-                    // Placed widgets (Polariz Clock & Android System Widgets)
-                    pageWidgets.forEach { widget ->
-                        when (widget.type) {
-                            WidgetType.POLARIZ_CLOCK -> {
-                                ThemedClockWidget(
-                                    config = config,
-                                    lightForeground = lightFg,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(bottom = 14.dp)
-                                        .combinedClickable(
-                                            onClick = {},
-                                            onLongClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                selectedWidget = widget
-                                            },
-                                        )
-                                        .testTag("home_clock_widget"),
-                                )
+                    val containerWPx = constraints.maxWidth.toFloat()
+                    val containerHPx = constraints.maxHeight.toFloat()
+
+                    // Layer 1: Full app & folder drop grid across the page
+                    HomeDropGrid(
+                        page = page,
+                        cols = cols,
+                        rows = rows,
+                        shortcuts = pageShortcuts,
+                        folders = pageFolders,
+                        installedApps = uiState.installedApps,
+                        polarizIconMap = uiState.polarizIconMap,
+                        config = config,
+                        lightForeground = lightFg,
+                        accent = accent,
+                        activeDrag = activeDrag,
+                        onLaunchApp = onLaunchApp,
+                        onLongPressOnly = { app ->
+                            if (editingWidgetId != null) editingWidgetId = null
+                            else actionApp = app
+                        },
+                        onOpenFolder = { folder ->
+                            if (editingWidgetId != null) {
+                                editingWidgetId = null
+                            } else {
+                                startRenamingFolder = false
+                                openFolderId = folder.id
                             }
-                            WidgetType.SYSTEM -> {
-                                SystemWidgetCard(
-                                    widget = widget,
-                                    appWidgetHost = appWidgetHost,
-                                    onOpenOptions = { selectedWidget = widget },
-                                    modifier = Modifier.padding(bottom = 14.dp),
+                        },
+                        onLongPressFolderOnly = { folder ->
+                            if (editingWidgetId != null) editingWidgetId = null
+                            else folderActionsTarget = folder
+                        },
+                        onLongPressEmptySpace = { col, row ->
+                            if (editingWidgetId != null) {
+                                editingWidgetId = null
+                            } else {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                longPressedCell = col to row
+                                showPageOptionsSheet = true
+                            }
+                        },
+                        onStartDrag = { app, shortcut, rootPos ->
+                            editingWidgetId = null
+                            startDrag(app, DragSource.HOME_GRID, shortcut, rootPos)
+                        },
+                        onStartDragFolder = { folder, rootPos ->
+                            editingWidgetId = null
+                            startFolderDrag(folder, rootPos)
+                        },
+                        onUpdateDrag = ::updateDrag,
+                        onEndDrag = ::finishDrag,
+                    )
+
+                    // Subtle hint + Remove page action on empty extra pages
+                    if (page > 0 && pageShortcuts.isEmpty() && pageFolders.isEmpty() && pageWidgets.isEmpty() && activeDrag == null) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(Color(0xFF142D4E).copy(alpha = 0.44f))
+                                .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(24.dp))
+                                .padding(horizontal = 24.dp, vertical = 18.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.home_empty_page_hint),
+                                    fontFamily = PlusJakartaSansFontFamily,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    textAlign = TextAlign.Center,
                                 )
+                                Text(
+                                    text = stringResource(R.string.home_empty_page_sub),
+                                    fontFamily = PlusJakartaSansFontFamily,
+                                    fontSize = 12.sp,
+                                    color = Color.White.copy(alpha = 0.78f),
+                                    textAlign = TextAlign.Center,
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.16f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.36f), CircleShape)
+                                        .clickable { requestRemovePage(page) }
+                                        .padding(horizontal = 18.dp, vertical = 10.dp)
+                                        .testTag("home_remove_page_button_$page"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.DeleteOutline,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.home_remove_page),
+                                        fontFamily = PlusJakartaSansFontFamily,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                    )
+                                }
                             }
                         }
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .onGloballyPositioned { coords ->
-                                pageGridBounds[page] = coords.boundsInRoot()
-                            },
-                    ) {
-                        HomeDropGrid(
-                            page = page,
-                            cols = cols,
-                            rows = rows,
-                            shortcuts = pageShortcuts,
-                            installedApps = uiState.installedApps,
-                            polarizIconMap = uiState.polarizIconMap,
-                            config = config,
-                            lightForeground = lightFg,
-                            accent = accent,
-                            activeDrag = activeDrag,
-                            onLaunchApp = onLaunchApp,
-                            onLongPressOnly = { app -> actionApp = app },
-                            onLongPressEmptySpace = {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                showPageOptionsSheet = true
-                            },
-                            onStartDrag = { app, shortcut, rootPos ->
-                                startDrag(app, DragSource.HOME_GRID, shortcut, rootPos)
-                            },
-                            onUpdateDrag = ::updateDrag,
-                            onEndDrag = ::finishDrag,
+                    // Tap anywhere outside the active widget to lock in its position and size
+                    if (editingWidgetId != null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clickable(
+                                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                    indication = null,
+                                ) { editingWidgetId = null },
                         )
+                    }
 
-                        // Subtle hint + Remove page action on empty extra pages
-                        if (page > 0 && pageShortcuts.isEmpty() && pageWidgets.isEmpty() && activeDrag == null) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .clip(RoundedCornerShape(24.dp))
-                                    .background(Color(0xFF142D4E).copy(alpha = 0.44f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(24.dp))
-                                    .padding(horizontal = 24.dp, vertical = 18.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.home_empty_page_hint),
-                                        fontFamily = PlusJakartaSansFontFamily,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color.White,
-                                        textAlign = TextAlign.Center,
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.home_empty_page_sub),
-                                        fontFamily = PlusJakartaSansFontFamily,
-                                        fontSize = 12.sp,
-                                        color = Color.White.copy(alpha = 0.78f),
-                                        textAlign = TextAlign.Center,
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Row(
+                    // Layer 2: Freely movable & resizable widgets (Clock & Android system widgets)
+                    pageWidgets.forEach { widget ->
+                        ResizableMovableWidgetBox(
+                            widget = widget,
+                            containerWidthPx = containerWPx,
+                            containerHeightPx = containerHPx,
+                            isEditing = editingWidgetId == widget.id,
+                            onTransformCommit = { wFrac, hDp, xFrac, yFrac ->
+                                onUpdateWidgetTransform(widget.id, wFrac, hDp, xFrac, yFrac)
+                            },
+                        ) { widthDp, heightDp ->
+                            when (widget.type) {
+                                WidgetType.POLARIZ_CLOCK -> {
+                                    ThemedClockWidget(
+                                        config = config,
+                                        lightForeground = lightFg,
                                         modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.White.copy(alpha = 0.16f))
-                                            .border(1.dp, Color.White.copy(alpha = 0.36f), CircleShape)
-                                            .clickable { requestRemovePage(page) }
-                                            .padding(horizontal = 18.dp, vertical = 10.dp)
-                                            .testTag("home_remove_page_button_$page"),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.DeleteOutline,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                        Text(
-                                            text = stringResource(R.string.home_remove_page),
-                                            fontFamily = PlusJakartaSansFontFamily,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = Color.White,
-                                        )
-                                    }
+                                            .fillMaxSize()
+                                            .combinedClickable(
+                                                onClick = {},
+                                                onLongClick = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    selectedWidget = widget
+                                                },
+                                            )
+                                            .testTag("home_clock_widget"),
+                                    )
+                                }
+                                WidgetType.SYSTEM -> {
+                                    SystemWidgetCard(
+                                        widget = widget,
+                                        appWidgetHost = appWidgetHost,
+                                        onOpenOptions = { selectedWidget = widget },
+                                        widthDp = widthDp,
+                                        heightDp = heightDp,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
                                 }
                             }
                         }
@@ -687,7 +852,10 @@ fun HomeLauncherScreen(
                     .clip(CircleShape)
                     .combinedClickable(
                         onClick = { showAppMenu = true },
-                        onLongClick = { showPageOptionsSheet = true },
+                        onLongClick = {
+                            longPressedCell = null
+                            showPageOptionsSheet = true
+                        },
                     )
                     .padding(horizontal = 18.dp)
                     .testTag("home_pull_menu_trigger"),
@@ -778,7 +946,59 @@ fun HomeLauncherScreen(
             )
         }
 
-        // Floating dragged icon preview directly beneath the user's finger
+        // Expanded Polariz Glass Folder Overlay
+        val openedFolder = openFolderId?.let { id -> config.homeFolders.firstOrNull { it.id == id } }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = openedFolder != null,
+            enter = fadeIn(tween(180)) + scaleIn(
+                initialScale = 0.88f,
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+            ),
+            exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.88f),
+        ) {
+            if (openedFolder != null) {
+                val resolvedApps = remember(openedFolder.appKeys, uiState.installedApps) {
+                    openedFolder.appKeys.mapNotNull { key ->
+                        uiState.installedApps.firstOrNull { it.uniqueKey == key }
+                    }
+                }
+                ExpandedFolderOverlay(
+                    folder = openedFolder,
+                    folderApps = resolvedApps,
+                    config = config,
+                    polarizIconMap = uiState.polarizIconMap,
+                    startRenaming = startRenamingFolder,
+                    onRename = { newName ->
+                        onRenameFolder(openedFolder.id, newName)
+                        startRenamingFolder = false
+                    },
+                    onLaunchApp = { app ->
+                        openFolderId = null
+                        startRenamingFolder = false
+                        onLaunchApp(app)
+                    },
+                    onRemoveAppFromFolder = { app ->
+                        onRemoveAppFromFolder(openedFolder.id, app.uniqueKey)
+                    },
+                    onMoveAppToHome = { app ->
+                        openFolderId = null
+                        onMoveAppFromFolderToHome(openedFolder.id, app, pagerState.currentPage)
+                    },
+                    onOpenAddApps = { folderPickerId = openedFolder.id },
+                    onDeleteFolder = {
+                        openFolderId = null
+                        startRenamingFolder = false
+                        onRemoveFolder(openedFolder.id)
+                    },
+                    onDismiss = {
+                        openFolderId = null
+                        startRenamingFolder = false
+                    },
+                )
+            }
+        }
+
+        // Floating dragged icon or folder preview directly beneath the user's finger
         val drag = activeDrag
         if (drag != null) {
             val iconSize = config.iconSizeDp.coerceIn(52f, 64f).dp
@@ -796,14 +1016,31 @@ fun HomeLauncherScreen(
                     }
                     .testTag("home_floating_drag_icon"),
             ) {
-                ThemedAppIcon(
-                    app = drag.app,
-                    config = config,
-                    iconSize = iconSize,
-                    lightForeground = lightFg,
-                    showLabel = false,
-                    polarizSpec = uiState.polarizIconMap[drag.app.uniqueKey],
-                )
+                val dragFolder = drag.folder
+                val dragApp = drag.app
+                if (dragFolder != null) {
+                    val folderApps = dragFolder.appKeys.mapNotNull { key ->
+                        uiState.installedApps.firstOrNull { it.uniqueKey == key }
+                    }
+                    HomeFolderIcon(
+                        folder = dragFolder,
+                        folderApps = folderApps,
+                        config = config,
+                        iconSize = iconSize,
+                        lightForeground = lightFg,
+                        showLabel = false,
+                        polarizIconMap = uiState.polarizIconMap,
+                    )
+                } else if (dragApp != null) {
+                    ThemedAppIcon(
+                        app = dragApp,
+                        config = config,
+                        iconSize = iconSize,
+                        lightForeground = lightFg,
+                        showLabel = false,
+                        polarizSpec = uiState.polarizIconMap[dragApp.uniqueKey],
+                    )
+                }
             }
         }
     }
@@ -811,7 +1048,10 @@ fun HomeLauncherScreen(
     // Long-press app quick actions bottom sheet
     val selected = actionApp
     if (selected != null) {
-        val isPinned = uiState.dockApps.any { it.packageName == selected.packageName }
+        val isPinned = uiState.dockApps.any {
+            if (selected.shortcut != null) it.uniqueKey == selected.uniqueKey
+            else it.shortcut == null && it.packageName == selected.packageName
+        }
         val placedShortcut = config.homeShortcuts.firstOrNull { it.uniqueKey == selected.uniqueKey }
         AppQuickActionsSheet(
             app = selected,
@@ -836,11 +1076,15 @@ fun HomeLauncherScreen(
         )
     }
 
-    // Long-press Home empty space / page dots options (Add widget, Add/Remove page, Appearance)
+    // Long-press Home empty space / page dots options (Create folder, Add widget, Add/Remove page, Appearance)
     if (showPageOptionsSheet) {
         val currentPage = pagerState.currentPage
+        val defaultFolderName = stringResource(R.string.home_folder_default_name)
         ModalBottomSheet(
-            onDismissRequest = { showPageOptionsSheet = false },
+            onDismissRequest = {
+                showPageOptionsSheet = false
+                longPressedCell = null
+            },
             containerColor = MaterialTheme.colorScheme.surface,
         ) {
             Column(
@@ -855,12 +1099,29 @@ fun HomeLauncherScreen(
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 ListItem(
+                    headlineContent = { Text(stringResource(R.string.home_create_folder)) },
+                    leadingContent = { Icon(Icons.Outlined.CreateNewFolder, contentDescription = null) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier
+                        .clickable {
+                            showPageOptionsSheet = false
+                            val cell = longPressedCell
+                            longPressedCell = null
+                            val newId = onCreateFolder(currentPage, cell?.first, cell?.second, defaultFolderName)
+                            openFolderId = newId
+                            startRenamingFolder = false
+                            folderPickerId = newId
+                        }
+                        .testTag("home_page_action_create_folder"),
+                )
+                ListItem(
                     headlineContent = { Text(stringResource(R.string.home_add_widget)) },
                     leadingContent = { Icon(Icons.Outlined.Widgets, contentDescription = null) },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = Modifier
                         .clickable {
                             showPageOptionsSheet = false
+                            longPressedCell = null
                             showWidgetPicker = true
                         }
                         .testTag("home_page_action_add_widget"),
@@ -938,6 +1199,7 @@ fun HomeLauncherScreen(
         WidgetActionsSheet(
             widget = widgetForActions,
             onDismiss = { selectedWidget = null },
+            onMoveAndResize = { editingWidgetId = widgetForActions.id },
             onMoveToPage = { targetPage ->
                 onMoveWidgetToPage(widgetForActions, targetPage)
                 scope.launch {
@@ -945,7 +1207,47 @@ fun HomeLauncherScreen(
                 }
             },
             onCustomizeClock = { onOpenSettings("studio") },
-            onRemove = { onRemoveWidget(widgetForActions) },
+            onRemove = {
+                if (editingWidgetId == widgetForActions.id) editingWidgetId = null
+                onRemoveWidget(widgetForActions)
+            },
+        )
+    }
+
+    val folderForActions = folderActionsTarget
+    if (folderForActions != null) {
+        FolderActionsSheet(
+            folder = folderForActions,
+            onDismiss = { folderActionsTarget = null },
+            onOpen = {
+                startRenamingFolder = false
+                openFolderId = folderForActions.id
+            },
+            onAddApps = {
+                startRenamingFolder = false
+                openFolderId = folderForActions.id
+                folderPickerId = folderForActions.id
+            },
+            onRename = {
+                startRenamingFolder = true
+                openFolderId = folderForActions.id
+            },
+            onDelete = {
+                if (openFolderId == folderForActions.id) openFolderId = null
+                onRemoveFolder(folderForActions.id)
+            },
+        )
+    }
+
+    val folderForPicker = folderPickerId?.let { id -> config.homeFolders.firstOrNull { it.id == id } }
+    if (folderForPicker != null) {
+        FolderAppPickerSheet(
+            folder = folderForPicker,
+            installedApps = uiState.installedApps,
+            config = config,
+            polarizIconMap = uiState.polarizIconMap,
+            onConfirmSelection = { keys -> onSetFolderApps(folderForPicker.id, keys) },
+            onDismiss = { folderPickerId = null },
         )
     }
 
@@ -993,6 +1295,7 @@ private fun HomeDropGrid(
     cols: Int,
     rows: Int,
     shortcuts: List<HomeShortcut>,
+    folders: List<HomeFolder>,
     installedApps: List<InstalledApp>,
     polarizIconMap: Map<String, PolarizGlyphSpec>,
     config: LauncherConfig,
@@ -1001,8 +1304,11 @@ private fun HomeDropGrid(
     activeDrag: ActiveDrag?,
     onLaunchApp: (InstalledApp) -> Unit,
     onLongPressOnly: (InstalledApp) -> Unit,
-    onLongPressEmptySpace: () -> Unit,
+    onOpenFolder: (HomeFolder) -> Unit,
+    onLongPressFolderOnly: (HomeFolder) -> Unit,
+    onLongPressEmptySpace: (Int, Int) -> Unit,
     onStartDrag: (InstalledApp, HomeShortcut, Offset) -> Unit,
+    onStartDragFolder: (HomeFolder, Offset) -> Unit,
     onUpdateDrag: (Offset) -> Unit,
     onEndDrag: () -> Unit,
 ) {
@@ -1021,8 +1327,15 @@ private fun HomeDropGrid(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 for (col in 0 until cols) {
-                    val shortcut = shortcuts.firstOrNull {
+                    val folder = folders.firstOrNull {
                         it.col.coerceIn(0, cols - 1) == col && it.row.coerceIn(0, rows - 1) == row
+                    }
+                    val shortcut = if (folder == null) {
+                        shortcuts.firstOrNull {
+                            it.col.coerceIn(0, cols - 1) == col && it.row.coerceIn(0, rows - 1) == row
+                        }
+                    } else {
+                        null
                     }
                     val app = shortcut?.let { s -> installedApps.firstOrNull { it.uniqueKey == s.uniqueKey } }
                     val isHovered = activeDrag != null &&
@@ -1030,9 +1343,13 @@ private fun HomeDropGrid(
                         activeDrag.hoverPage == page &&
                         activeDrag.hoverCol == col &&
                         activeDrag.hoverRow == row
-                    val isSourceBeingDragged = activeDrag?.source == DragSource.HOME_GRID &&
+                    val isSourceBeingDragged = (activeDrag?.source == DragSource.HOME_GRID &&
                         activeDrag.sourceShortcut?.uniqueKey == shortcut?.uniqueKey &&
-                        shortcut != null
+                        shortcut != null) ||
+                        (activeDrag?.source == DragSource.HOME_FOLDER &&
+                            activeDrag.folder?.id == folder?.id &&
+                            folder != null)
+                    val isFolderDropTarget = isHovered && folder != null && activeDrag?.app != null
 
                     Box(
                         modifier = Modifier
@@ -1051,10 +1368,10 @@ private fun HomeDropGrid(
                                 },
                             )
                             .then(
-                                if (shortcut == null && activeDrag == null) {
+                                if (shortcut == null && folder == null && activeDrag == null) {
                                     Modifier.pointerInput(page, col, row) {
                                         detectTapGestures(
-                                            onLongPress = { onLongPressEmptySpace() },
+                                            onLongPress = { onLongPressEmptySpace(col, row) },
                                         )
                                     }
                                 } else {
@@ -1063,7 +1380,26 @@ private fun HomeDropGrid(
                             ),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (shortcut != null && app != null) {
+                        if (folder != null) {
+                            val resolvedFolderApps = folder.appKeys.mapNotNull { key ->
+                                installedApps.firstOrNull { it.uniqueKey == key }
+                            }
+                            DraggableHomeFolderCell(
+                                folder = folder,
+                                folderApps = resolvedFolderApps,
+                                config = config,
+                                iconSize = iconSize,
+                                lightForeground = lightForeground,
+                                polarizIconMap = polarizIconMap,
+                                isPickedUp = isSourceBeingDragged,
+                                isDropTarget = isFolderDropTarget,
+                                onOpen = { onOpenFolder(folder) },
+                                onLongPressOnly = { onLongPressFolderOnly(folder) },
+                                onStartDrag = { rootPos -> onStartDragFolder(folder, rootPos) },
+                                onUpdateDrag = onUpdateDrag,
+                                onEndDrag = onEndDrag,
+                            )
+                        } else if (shortcut != null && app != null) {
                             DraggableHomeAppCell(
                                 app = app,
                                 shortcut = shortcut,
@@ -1216,3 +1552,138 @@ private fun DraggableHomeAppCell(
         )
     }
 }
+
+@Composable
+private fun DraggableHomeFolderCell(
+    folder: HomeFolder,
+    folderApps: List<InstalledApp>,
+    config: LauncherConfig,
+    iconSize: Dp,
+    lightForeground: Boolean,
+    polarizIconMap: Map<String, PolarizGlyphSpec>,
+    isPickedUp: Boolean,
+    isDropTarget: Boolean,
+    onOpen: () -> Unit,
+    onLongPressOnly: () -> Unit,
+    onStartDrag: (Offset) -> Unit,
+    onUpdateDrag: (Offset) -> Unit,
+    onEndDrag: () -> Unit,
+) {
+    val haptics = LocalHapticFeedback.current
+    var pressed by remember { mutableStateOf(false) }
+    var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.86f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "home_folder_press",
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { coords = it }
+            .graphicsLayer {
+                alpha = if (isPickedUp) 0f else 1f
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .pointerInput(folder.id) {
+                val slop = viewConfiguration.touchSlop
+                val longPressMs = viewConfiguration.longPressTimeoutMillis
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val downPos = down.position
+                    pressed = true
+                    var movedBeforeLongPress = false
+                    var releasedEarly = false
+
+                    val timedOut = withTimeoutOrNull(longPressMs) {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                releasedEarly = true
+                                break
+                            }
+                            if ((change.position - downPos).getDistance() > slop) {
+                                movedBeforeLongPress = true
+                                break
+                            }
+                        }
+                    }
+
+                    if (releasedEarly && timedOut != null) {
+                        pressed = false
+                        onOpen()
+                        return@awaitEachGesture
+                    }
+
+                    if (movedBeforeLongPress) {
+                        pressed = false
+                        return@awaitEachGesture
+                    }
+
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    var dragStarted = false
+                    var lastLocalPos = downPos
+
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            lastLocalPos = change.position
+                            if (!change.pressed) {
+                                pressed = false
+                                if (dragStarted) {
+                                    dragStarted = false
+                                    change.consume()
+                                    onEndDrag()
+                                } else {
+                                    onLongPressOnly()
+                                }
+                                break
+                            }
+                            val dist = (change.position - downPos).getDistance()
+                            val currentCoords = coords
+                            if (!dragStarted && dist > slop * 0.55f && currentCoords != null && currentCoords.isAttached) {
+                                dragStarted = true
+                                pressed = false
+                                change.consume()
+                                onStartDrag(currentCoords.localToRoot(change.position))
+                            } else if (dragStarted && currentCoords != null && currentCoords.isAttached) {
+                                change.consume()
+                                onUpdateDrag(currentCoords.localToRoot(change.position))
+                            }
+                        }
+                    } finally {
+                        pressed = false
+                        if (dragStarted) {
+                            val currentCoords = coords
+                            if (currentCoords != null && currentCoords.isAttached) {
+                                onUpdateDrag(currentCoords.localToRoot(lastLocalPos))
+                            }
+                            onEndDrag()
+                        }
+                    }
+                }
+            }
+            .testTag("home_folder_${folder.id}"),
+        contentAlignment = Alignment.Center,
+    ) {
+        HomeFolderIcon(
+            folder = folder,
+            folderApps = folderApps,
+            config = config,
+            iconSize = iconSize,
+            lightForeground = lightForeground,
+            showLabel = config.showLabels,
+            polarizIconMap = polarizIconMap,
+            isDropTarget = isDropTarget,
+        )
+    }
+}
+
