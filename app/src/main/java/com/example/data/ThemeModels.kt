@@ -105,6 +105,32 @@ data class HomeShortcut(
     val uniqueKey: String get() = "$packageName/$activityName"
 }
 
+enum class WidgetType {
+    POLARIZ_CLOCK,
+    SYSTEM,
+}
+
+data class PlacedWidget(
+    val id: String,
+    val type: WidgetType,
+    val page: Int = 0,
+    val appWidgetId: Int = -1,
+    val spanRows: Int = 2,
+    val providerPackage: String = "",
+    val providerClass: String = "",
+) {
+    companion object {
+        const val POLARIZ_CLOCK_ID = "polariz_clock"
+
+        fun polarizClock(page: Int = 0): PlacedWidget = PlacedWidget(
+            id = POLARIZ_CLOCK_ID,
+            type = WidgetType.POLARIZ_CLOCK,
+            page = page,
+            spanRows = 2,
+        )
+    }
+}
+
 data class LauncherConfig(
     val activeThemeId: String = "polariz_glass",
     val wallpaperId: String = "wall_polariz",
@@ -123,6 +149,8 @@ data class LauncherConfig(
     val pinnedPackages: List<String> = emptyList(),
     val homeShortcuts: List<HomeShortcut> = emptyList(),
     val homePageCount: Int = 2,
+    val placedWidgets: List<PlacedWidget> = listOf(PlacedWidget.polarizClock(0)),
+    val hasSeededDefaultWidgets: Boolean = true,
 )
 
 data class InstalledApp(

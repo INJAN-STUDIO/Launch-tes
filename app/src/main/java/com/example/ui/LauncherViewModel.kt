@@ -14,9 +14,11 @@ import com.example.data.InstalledApp
 import com.example.data.LauncherConfig
 import com.example.data.LauncherPreferencesRepository
 import com.example.data.LauncherThemePreset
+import com.example.data.PlacedWidget
 import com.example.data.SystemLauncherRepository
 import com.example.data.ThemeCatalog
 import com.example.data.ThemeCategory
+import com.example.data.WidgetType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -197,6 +199,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 existingPinned = current.pinnedPackages,
                 existingHomeShortcuts = current.homeShortcuts,
                 existingHomePageCount = current.homePageCount,
+                existingPlacedWidgets = current.placedWidgets,
             )
         }
         _uiState.update { it.copy(previewPreset = null) }
@@ -397,12 +400,140 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     if (shortcut.page > pageIndex) shortcut.copy(page = shortcut.page - 1)
                     else shortcut
                 }
+            val shiftedWidgets = current.placedWidgets
+                .filterNot { it.page == pageIndex }
+                .map { w -> if (w.page > pageIndex) w.copy(page = w.page - 1) else w }
             current.copy(
                 homeShortcuts = shifted,
+                placedWidgets = shiftedWidgets,
                 homePageCount = (current.homePageCount - 1).coerceAtLeast(1),
             )
         }
         postFeedback("Removed page ${pageIndex + 1}")
+    }
+
+    fun addPolarizClockWidget(page: Int) {
+        updateConfig { current ->
+            if (current.placedWidgets.any { it.type == WidgetType.POLARIZ_CLOCK }) {
+                return@updateConfig current
+            }
+            val safePage = page.coerceIn(0, (current.homePageCount - 1).coerceAtLeast(0))
+            current.copy(
+                placedWidgets = current.placedWidgets + PlacedWidget.polarizClock(safePage),
+                hasSeededDefaultWidgets = true,
+            )
+        }
+        postFeedback("Added Polariz Clock widget")
+    }
+
+    fun addSystemWidget(
+        appWidgetId: Int,
+        page: Int,
+        providerPackage: String,
+        providerClass: String,
+        spanRows: Int,
+    ) {
+        updateConfig { current ->
+            val safePage = page.coerceAtLeast(0)
+            val newWidget = PlacedWidget(
+                id = "sys_$appWidgetId",
+                type = WidgetType.SYSTEM,
+                page = safePage,
+                appWidgetId = appWidgetId,
+                spanRows = spanRows.coerceIn(1, 3),
+                providerPackage = providerPackage,
+                providerClass = providerClass,
+            )
+            current.copy(
+                placedWidgets = current.placedWidgets.filterNot { it.id == newWidget.id } + newWidget,
+                homePageCount = maxOf(current.homePageCount, safePage + 1).coerceIn(1, MAX_HOME_PAGES),
+                hasSeededDefaultWidgets = true,
+            )
+        }
+        postFeedback("Widget added to page ${page + 1}")
+    }
+
+    fun removeWidget(widget: PlacedWidget) {
+        updateConfig { current ->
+            current.copy(
+                placedWidgets = current.placedWidgets.filterNot { it.id == widget.id },
+                hasSeededDefaultWidgets = true,
+            )
+        }
+        postFeedback(
+            if (widget.type == WidgetType.POLARIZ_CLOCK) "Clock widget removed"
+            else "Widget removed",
+        )
+    }
+
+    fun moveWidgetToPage(widget: PlacedWidget, targetPage: Int) {
+        val safePage = targetPage.coerceIn(0, MAX_HOME_PAGES - 1)
+        updateConfig { current ->
+            current.copy(
+                placedWidgets = current.placedWidgets.map {
+                    if (it.id == widget.id) it.copy(page = safePage) else it
+                },
+                homePageCount = maxOf(current.homePageCount, safePage + 1).coerceIn(1, MAX_HOME_PAGES),
+            )
+        }
+        postFeedback("Moved widget to page ${safePage + 1}")
+    }
+
+    fun reorderDockApp(app: InstalledApp, targetIndex: Int) {
+        val currentVisible = _uiState.value.dockApps.map { it.packageName }.toMutableList()
+        val extraPinned = _uiState.value.homeApps.map { it.packageName }
+            .filterNot { it in currentVisible }
+        if (currentVisible.isEmpty()) return
+        val fromIndex = currentVisible.indexOf(app.packageName)
+        if (fromIndex < 0) return
+        val clampedTarget = targetIndex.coerceIn(0, currentVisible.lastIndex)
+        if (fromIndex == clampedTarget) return
+        val moved = currentVisible.removeAt(fromIndex)
+        currentVisible.add(clampedTarget, moved)
+        updateConfig { it.copy(pinnedPackages = (currentVisible + extraPinned).distinct()) }
+    }
+
+    fun dropAppOnDock(app: InstalledApp, targetIndex: Int, sourceShortcut: HomeShortcut?) {
+        val currentDock = _uiState.value.dockApps.map { it.packageName }.toMutableList()
+        val extraPinned = _uiState.value.homeApps.map { it.packageName }
+            .filterNot { it in currentDock }
+        currentDock.remove(app.packageName)
+        val insertAt = targetIndex.coerceIn(0, currentDock.size.coerceAtMost(4))
+        currentDock.add(insertAt, app.packageName)
+        val cappedDock = currentDock.take(5)
+        updateConfig { current ->
+            val updatedShortcuts = if (sourceShortcut != null) {
+                current.homeShortcuts.filterNot { it.uniqueKey == sourceShortcut.uniqueKey }
+            } else {
+                current.homeShortcuts
+            }
+            current.copy(
+                pinnedPackages = (cappedDock + extraPinned.filterNot { it in cappedDock }).distinct(),
+                homeShortcuts = updatedShortcuts,
+            )
+        }
+        postFeedback("Added ${app.label} to Dock")
+    }
+
+    fun moveDockAppToHome(
+        app: InstalledApp,
+        targetPage: Int,
+        targetCol: Int,
+        targetRow: Int,
+    ) {
+        val currentDock = _uiState.value.dockApps.map { it.packageName }
+        val nextPinned = currentDock.filterNot { it == app.packageName } +
+            _uiState.value.homeApps.map { it.packageName }.filterNot { it in currentDock || it == app.packageName }
+        updateConfig { it.copy(pinnedPackages = nextPinned.distinct()) }
+        placeHomeShortcut(app, targetPage, targetCol, targetRow, sourceShortcut = null)
+    }
+
+    fun removeDockApp(app: InstalledApp) {
+        val currentDock = _uiState.value.dockApps.map { it.packageName }
+        val nextPinned = currentDock.filterNot { it == app.packageName } +
+            _uiState.value.homeApps.map { it.packageName }.filterNot { it in currentDock || it == app.packageName }
+        updateConfig { it.copy(pinnedPackages = nextPinned.distinct()) }
+        postFeedback("Removed ${app.label} from Dock")
     }
 
     fun addAppToHomePage(app: InstalledApp, preferredPage: Int) {

@@ -296,7 +296,7 @@ fun ThemedClockWidget(
     }
 }
 
-private fun Drawable.toSafeImageBitmap(sizePx: Int = 144): ImageBitmap? = runCatching {
+internal fun Drawable.toSafeImageBitmap(sizePx: Int = 144): ImageBitmap? = runCatching {
     if (this is BitmapDrawable && bitmap != null && !bitmap.isRecycled) {
         return@runCatching bitmap.asImageBitmap()
     }

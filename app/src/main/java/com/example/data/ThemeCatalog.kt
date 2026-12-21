@@ -193,6 +193,7 @@ object ThemeCatalog {
         existingPinned: List<String>,
         existingHomeShortcuts: List<HomeShortcut> = emptyList(),
         existingHomePageCount: Int = 2,
+        existingPlacedWidgets: List<PlacedWidget> = listOf(PlacedWidget.polarizClock(0)),
     ): LauncherConfig =
         LauncherConfig(
             activeThemeId = preset.id,
@@ -212,5 +213,7 @@ object ThemeCatalog {
             pinnedPackages = existingPinned,
             homeShortcuts = existingHomeShortcuts,
             homePageCount = existingHomePageCount.coerceIn(1, 6),
+            placedWidgets = existingPlacedWidgets,
+            hasSeededDefaultWidgets = true,
         )
 }

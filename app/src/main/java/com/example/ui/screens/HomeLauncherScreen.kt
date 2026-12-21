@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.appwidget.AppWidgetHost
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
@@ -20,8 +21,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,6 +48,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -72,9 +73,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -83,6 +82,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -95,17 +95,24 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.data.DockStyle
 import com.example.data.HomeShortcut
 import com.example.data.InstalledApp
 import com.example.data.LauncherConfig
+import com.example.data.PlacedWidget
+import com.example.data.WidgetType
 import com.example.data.parseHexColor
 import com.example.ui.LauncherUiState
 import com.example.ui.LauncherViewModel
+import com.example.ui.components.HomeFloatingDock
 import com.example.ui.components.PolarizGlyphSpec
+import com.example.ui.components.SystemWidgetCard
+import com.example.ui.components.SystemWidgetOption
 import com.example.ui.components.ThemedAppIcon
 import com.example.ui.components.ThemedClockWidget
 import com.example.ui.components.WallpaperBackdrop
+import com.example.ui.components.WidgetActionsSheet
+import com.example.ui.components.WidgetPickerSheet
+import com.example.ui.components.loadInstalledSystemWidgets
 import com.example.ui.components.wallpaperUsesLightForeground
 import com.example.ui.theme.PlusJakartaSansFontFamily
 import com.example.ui.theme.PolarizCyan
@@ -115,14 +122,23 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+private enum class DragSource {
+    APP_MENU,
+    HOME_GRID,
+    DOCK,
+}
+
 private data class ActiveDrag(
     val app: InstalledApp,
+    val source: DragSource,
     val sourceShortcut: HomeShortcut?,
     val pointerInRoot: Offset,
     val hoverPage: Int,
     val hoverCol: Int,
     val hoverRow: Int,
+    val hoverDockIndex: Int,
     val isOverGrid: Boolean,
+    val isOverDock: Boolean,
     val isOverRemove: Boolean,
 )
 
@@ -131,6 +147,7 @@ private data class ActiveDrag(
 fun HomeLauncherScreen(
     uiState: LauncherUiState,
     homePressSignal: Int = 0,
+    appWidgetHost: AppWidgetHost? = null,
     onLaunchApp: (InstalledApp) -> Unit,
     onTogglePin: (InstalledApp) -> Unit,
     onOpenAppInfo: (String) -> Unit,
@@ -139,8 +156,16 @@ fun HomeLauncherScreen(
     onPlaceShortcut: (InstalledApp, Int, Int, Int, HomeShortcut?) -> Unit,
     onAddAppToHome: (InstalledApp, Int) -> Unit,
     onRemoveShortcut: (HomeShortcut, String?) -> Unit,
+    onReorderDockApp: (InstalledApp, Int) -> Unit,
+    onDropAppOnDock: (InstalledApp, Int, HomeShortcut?) -> Unit,
+    onMoveDockAppToHome: (InstalledApp, Int, Int, Int) -> Unit,
+    onRemoveDockApp: (InstalledApp) -> Unit,
     onAddHomePage: () -> Int,
     onRemoveHomePage: (Int) -> Unit,
+    onAddClockWidget: (Int) -> Unit,
+    onRequestAddSystemWidget: (SystemWidgetOption, Int) -> Unit,
+    onRemoveWidget: (PlacedWidget) -> Unit,
+    onMoveWidgetToPage: (PlacedWidget, Int) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onOpenSettings: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -149,7 +174,9 @@ fun HomeLauncherScreen(
     val lightFg = remember(config) { wallpaperUsesLightForeground(config) }
     val accent = remember(config.accentHex) { parseHexColor(config.accentHex) }
     val density = LocalDensity.current
+    val context = LocalContext.current
     val focusManager = LocalFocusManager.current
+    val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
     var showAppMenu by remember { mutableStateOf(false) }
@@ -157,17 +184,21 @@ fun HomeLauncherScreen(
     var activeDrag by remember { mutableStateOf<ActiveDrag?>(null) }
     var showPageOptionsSheet by remember { mutableStateOf(false) }
     var confirmRemovePageIndex by remember { mutableStateOf<Int?>(null) }
+    var showWidgetPicker by remember { mutableStateOf(false) }
+    var selectedWidget by remember { mutableStateOf<PlacedWidget?>(null) }
+    var systemWidgetOptions by remember { mutableStateOf<List<SystemWidgetOption>>(emptyList()) }
 
     var rootPosition by remember { mutableStateOf(Offset.Zero) }
     var rootWidthPx by remember { mutableStateOf(0f) }
     var removeZoneRect by remember { mutableStateOf<Rect?>(null) }
+    var dockBounds by remember { mutableStateOf<Rect?>(null) }
     val pageGridBounds = remember { mutableStateMapOf<Int, Rect>() }
 
     val cols = config.gridColumns.coerceIn(4, 5)
     val maxShortcutPage = config.homeShortcuts.maxOfOrNull { it.page } ?: 0
-    val basePageCount = maxOf(config.homePageCount, maxShortcutPage + 1)
+    val maxWidgetPage = config.placedWidgets.maxOfOrNull { it.page } ?: 0
+    val basePageCount = maxOf(config.homePageCount, maxShortcutPage + 1, maxWidgetPage + 1)
         .coerceIn(1, LauncherViewModel.MAX_HOME_PAGES)
-    // Expose one trailing drop page only while actively dragging so users can create pages by dragging right
     val pageCount = if (activeDrag != null && basePageCount < LauncherViewModel.MAX_HOME_PAGES) {
         basePageCount + 1
     } else {
@@ -175,10 +206,25 @@ fun HomeLauncherScreen(
     }
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { pageCount })
 
+    // Load real installed system widgets lazily when the picker opens
+    LaunchedEffect(showWidgetPicker) {
+        if (showWidgetPicker) {
+            systemWidgetOptions = loadInstalledSystemWidgets(context)
+        }
+    }
+
+    fun rowsForPage(page: Int): Int {
+        val pageWidgets = config.placedWidgets.filter { it.page == page }
+        if (pageWidgets.isEmpty()) return LauncherViewModel.HOME_EXTRA_ROWS
+        val usedRows = pageWidgets.sumOf { it.spanRows }
+        return (LauncherViewModel.HOME_EXTRA_ROWS - usedRows).coerceIn(2, 4)
+    }
+
     fun requestRemovePage(pageIndex: Int) {
         if (pageIndex <= 0 || basePageCount <= 1) return
-        val hasApps = config.homeShortcuts.any { it.page == pageIndex }
-        if (hasApps) {
+        val hasItems = config.homeShortcuts.any { it.page == pageIndex } ||
+            config.placedWidgets.any { it.page == pageIndex }
+        if (hasItems) {
             confirmRemovePageIndex = pageIndex
         } else {
             scope.launch {
@@ -191,15 +237,26 @@ fun HomeLauncherScreen(
         }
     }
 
-    val isDraggingFromMenu = activeDrag != null && activeDrag?.sourceShortcut == null
+    val isDraggingFromMenu = activeDrag?.source == DragSource.APP_MENU
 
     fun resolveDragTarget(rawRootPos: Offset, current: ActiveDrag): ActiveDrag {
         val page = pagerState.currentPage.coerceIn(0, pageCount - 1)
-        val rows = if (page == 0) LauncherViewModel.HOME_PAGE0_ROWS else LauncherViewModel.HOME_EXTRA_ROWS
-        val isOverRemove = current.sourceShortcut != null &&
-            removeZoneRect?.inflate(24f)?.contains(rawRootPos) == true
+        val rows = rowsForPage(page)
+        val canRemove = current.source == DragSource.HOME_GRID || current.source == DragSource.DOCK
+        val isOverRemove = canRemove && removeZoneRect?.inflate(24f)?.contains(rawRootPos) == true
+        val dockRect = dockBounds
+        val isOverDock = !isOverRemove && dockRect?.inflate(14f)?.contains(rawRootPos) == true
+        val hoverDockIndex = if (isOverDock && dockRect != null) {
+            val slotCount = uiState.dockApps.size.coerceAtLeast(1)
+            val relX = (rawRootPos.x - dockRect.left).coerceIn(0f, dockRect.width - 1f)
+            ((relX / dockRect.width.coerceAtLeast(1f)) * slotCount)
+                .toInt()
+                .coerceIn(0, (slotCount - 1).coerceAtLeast(0))
+        } else {
+            0
+        }
         val gridRect = pageGridBounds[page]
-        if (gridRect != null && !isOverRemove) {
+        if (!isOverRemove && !isOverDock && gridRect != null && gridRect.inflate(16f).contains(rawRootPos)) {
             val clampedX = rawRootPos.x.coerceIn(gridRect.left, gridRect.right - 1f)
             val clampedY = rawRootPos.y.coerceIn(gridRect.top, gridRect.bottom - 1f)
             val col = (((clampedX - gridRect.left) / gridRect.width.coerceAtLeast(1f)) * cols)
@@ -213,32 +270,42 @@ fun HomeLauncherScreen(
                 hoverPage = page,
                 hoverCol = col,
                 hoverRow = row,
+                hoverDockIndex = hoverDockIndex,
                 isOverGrid = true,
+                isOverDock = false,
                 isOverRemove = false,
             )
         }
         return current.copy(
             pointerInRoot = rawRootPos,
             hoverPage = page,
+            hoverDockIndex = hoverDockIndex,
             isOverGrid = false,
+            isOverDock = isOverDock,
             isOverRemove = isOverRemove,
         )
     }
 
-    fun startDrag(app: InstalledApp, sourceShortcut: HomeShortcut?, rootPos: Offset) {
-        if (sourceShortcut == null) {
-            // Smoothly reveal the Home screen right underneath the finger without
-            // clearing searchQuery yet (clearing it mid-drag could recycle the tile).
+    fun startDrag(
+        app: InstalledApp,
+        source: DragSource,
+        sourceShortcut: HomeShortcut?,
+        rootPos: Offset,
+    ) {
+        if (source == DragSource.APP_MENU) {
             showAppMenu = false
         }
         val initial = ActiveDrag(
             app = app,
+            source = source,
             sourceShortcut = sourceShortcut,
             pointerInRoot = rootPos,
             hoverPage = pagerState.currentPage,
             hoverCol = 0,
             hoverRow = 0,
+            hoverDockIndex = 0,
             isOverGrid = false,
+            isOverDock = false,
             isOverRemove = false,
         )
         activeDrag = resolveDragTarget(rootPos, initial)
@@ -252,27 +319,47 @@ fun HomeLauncherScreen(
     fun finishDrag() {
         val drag = activeDrag ?: return
         activeDrag = null
-        if (drag.sourceShortcut == null && uiState.searchQuery.isNotEmpty()) {
+        if (drag.source == DragSource.APP_MENU && uiState.searchQuery.isNotEmpty()) {
             onSearchQueryChange("")
         }
-        if (drag.isOverRemove && drag.sourceShortcut != null) {
-            onRemoveShortcut(drag.sourceShortcut, drag.app.label)
-        } else {
-            onPlaceShortcut(
-                drag.app,
-                drag.hoverPage,
-                drag.hoverCol,
-                drag.hoverRow,
-                drag.sourceShortcut,
-            )
+        when {
+            drag.isOverRemove && drag.source == DragSource.HOME_GRID && drag.sourceShortcut != null -> {
+                onRemoveShortcut(drag.sourceShortcut, drag.app.label)
+            }
+            drag.isOverRemove && drag.source == DragSource.DOCK -> {
+                onRemoveDockApp(drag.app)
+            }
+            drag.isOverDock && drag.source == DragSource.DOCK -> {
+                onReorderDockApp(drag.app, drag.hoverDockIndex)
+            }
+            drag.isOverDock -> {
+                onDropAppOnDock(drag.app, drag.hoverDockIndex, drag.sourceShortcut)
+            }
+            drag.isOverGrid && drag.source == DragSource.DOCK -> {
+                onMoveDockAppToHome(drag.app, drag.hoverPage, drag.hoverCol, drag.hoverRow)
+            }
+            drag.isOverGrid -> {
+                onPlaceShortcut(
+                    drag.app,
+                    drag.hoverPage,
+                    drag.hoverCol,
+                    drag.hoverRow,
+                    drag.sourceShortcut,
+                )
+            }
         }
     }
 
-    // Edge-dwell auto page switching while dragging an app toward left/right edge
+    // Edge-dwell auto page switching while dragging toward left/right screen edge
     val edgeMarginPx = with(density) { 46.dp.toPx() }
     val dragPointerX = activeDrag?.pointerInRoot?.x
     val isDraggingNow = activeDrag != null
-    LaunchedEffect(isDraggingNow, dragPointerX?.let { if (it < edgeMarginPx) -1 else if (rootWidthPx > 0f && it > rootWidthPx - edgeMarginPx) 1 else 0 }) {
+    LaunchedEffect(
+        isDraggingNow,
+        dragPointerX?.let {
+            if (it < edgeMarginPx) -1 else if (rootWidthPx > 0f && it > rootWidthPx - edgeMarginPx) 1 else 0
+        },
+    ) {
         val drag = activeDrag ?: return@LaunchedEffect
         val dir = when {
             drag.pointerInRoot.x < edgeMarginPx -> -1
@@ -293,7 +380,6 @@ fun HomeLauncherScreen(
         }
     }
 
-    // Fluid spring transitions for wallpaper depth when App Menu is open
     val blurRadius by animateDpAsState(
         targetValue = if (showAppMenu) 22.dp else 0.dp,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
@@ -315,12 +401,19 @@ fun HomeLauncherScreen(
 
     LaunchedEffect(homePressSignal) {
         if (homePressSignal > 0) {
-            val wasMenuOrOverlayOpen = showAppMenu || actionApp != null || showPageOptionsSheet || confirmRemovePageIndex != null
+            val wasMenuOrOverlayOpen = showAppMenu ||
+                actionApp != null ||
+                showPageOptionsSheet ||
+                confirmRemovePageIndex != null ||
+                showWidgetPicker ||
+                selectedWidget != null
             focusManager.clearFocus()
             showAppMenu = false
             actionApp = null
             showPageOptionsSheet = false
             confirmRemovePageIndex = null
+            showWidgetPicker = false
+            selectedWidget = null
             activeDrag = null
             if (uiState.searchQuery.isNotEmpty()) {
                 onSearchQueryChange("")
@@ -354,7 +447,6 @@ fun HomeLauncherScreen(
                         val event = awaitPointerEvent(pass = PointerEventPass.Initial)
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (!change.pressed) break
-                        // If held long enough for a drag/long-press, never trigger swipe-up app menu
                         if (System.currentTimeMillis() - startTime >= longPressMs) break
                         val dx = change.position.x - downPos.x
                         val dy = change.position.y - downPos.y
@@ -366,7 +458,6 @@ fun HomeLauncherScreen(
                 }
             },
     ) {
-        // Serene full-bleed wallpaper with fluid zoom + soft frost when App Menu opens
         WallpaperBackdrop(
             config = config,
             modifier = Modifier
@@ -378,7 +469,6 @@ fun HomeLauncherScreen(
                 .then(if (blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier),
         )
 
-        // Multi-page Home Screen + Fixed Floating Dock
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -388,7 +478,7 @@ fun HomeLauncherScreen(
                 .padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // Top-right "Remove from Home" drop zone while dragging an existing Home shortcut
+            // Top-right "Remove" drop zone when dragging an app from Home Grid or Dock
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -396,7 +486,8 @@ fun HomeLauncherScreen(
                     .padding(end = 4.dp),
                 contentAlignment = Alignment.CenterEnd,
             ) {
-                val showRemovePill = activeDrag?.sourceShortcut != null
+                val showRemovePill = activeDrag?.source == DragSource.HOME_GRID ||
+                    activeDrag?.source == DragSource.DOCK
                 androidx.compose.animation.AnimatedVisibility(
                     visible = showRemovePill,
                     enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.88f),
@@ -448,10 +539,13 @@ fun HomeLauncherScreen(
                     .weight(1f)
                     .testTag("home_pager"),
             ) { page ->
+                val pageWidgets = remember(config.placedWidgets, page) {
+                    config.placedWidgets.filter { it.page == page }
+                }
                 val pageShortcuts = remember(config.homeShortcuts, page) {
                     config.homeShortcuts.filter { it.page == page }
                 }
-                val rows = if (page == 0) LauncherViewModel.HOME_PAGE0_ROWS else LauncherViewModel.HOME_EXTRA_ROWS
+                val rows = rowsForPage(page)
 
                 Column(
                     modifier = Modifier
@@ -459,15 +553,35 @@ fun HomeLauncherScreen(
                         .padding(horizontal = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    if (page == 0) {
-                        ThemedClockWidget(
-                            config = config,
-                            lightForeground = lightFg,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 18.dp)
-                                .testTag("home_clock_widget"),
-                        )
+                    // Placed widgets (Polariz Clock & Android System Widgets)
+                    pageWidgets.forEach { widget ->
+                        when (widget.type) {
+                            WidgetType.POLARIZ_CLOCK -> {
+                                ThemedClockWidget(
+                                    config = config,
+                                    lightForeground = lightFg,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 14.dp)
+                                        .combinedClickable(
+                                            onClick = {},
+                                            onLongClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                selectedWidget = widget
+                                            },
+                                        )
+                                        .testTag("home_clock_widget"),
+                                )
+                            }
+                            WidgetType.SYSTEM -> {
+                                SystemWidgetCard(
+                                    widget = widget,
+                                    appWidgetHost = appWidgetHost,
+                                    onOpenOptions = { selectedWidget = widget },
+                                    modifier = Modifier.padding(bottom = 14.dp),
+                                )
+                            }
+                        }
                     }
 
                     Box(
@@ -491,13 +605,19 @@ fun HomeLauncherScreen(
                             activeDrag = activeDrag,
                             onLaunchApp = onLaunchApp,
                             onLongPressOnly = { app -> actionApp = app },
-                            onStartDrag = ::startDrag,
+                            onLongPressEmptySpace = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                showPageOptionsSheet = true
+                            },
+                            onStartDrag = { app, shortcut, rootPos ->
+                                startDrag(app, DragSource.HOME_GRID, shortcut, rootPos)
+                            },
                             onUpdateDrag = ::updateDrag,
                             onEndDrag = ::finishDrag,
                         )
 
-                        // Subtle onboarding hint + Remove page action on empty extra pages
-                        if (page > 0 && pageShortcuts.isEmpty() && activeDrag == null) {
+                        // Subtle hint + Remove page action on empty extra pages
+                        if (page > 0 && pageShortcuts.isEmpty() && pageWidgets.isEmpty() && activeDrag == null) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.Center)
@@ -560,7 +680,7 @@ fun HomeLauncherScreen(
                 }
             }
 
-            // Subtle multi-page dot indicators + tap for App Menu / long-press for Page Options
+            // Multi-page dot indicators + tap for App Menu / long-press for Home Options
             Row(
                 modifier = Modifier
                     .height(48.dp)
@@ -594,21 +714,29 @@ fun HomeLauncherScreen(
                 }
             }
 
-            // Pure apps-only Polariz Glass floating dock
+            // Sleek low-profile Polariz Glass floating dock with full drag-and-drop support
             HomeFloatingDock(
                 dockApps = uiState.dockApps,
                 config = config,
                 polarizIconMap = uiState.polarizIconMap,
                 lightFg = lightFg,
-                accent = accent,
+                isDraggingAny = activeDrag != null,
+                draggingDockKey = if (activeDrag?.source == DragSource.DOCK) activeDrag?.app?.uniqueKey else null,
+                hoverDockIndex = if (activeDrag?.isOverDock == true) activeDrag?.hoverDockIndex else null,
+                onDockBoundsChanged = { dockBounds = it },
                 onLaunchApp = onLaunchApp,
                 onLongPressApp = { actionApp = it },
+                onStartDragFromDock = { app, rootPos ->
+                    startDrag(app, DragSource.DOCK, null, rootPos)
+                },
+                onUpdateDrag = ::updateDrag,
+                onEndDrag = ::finishDrag,
             )
 
             Spacer(modifier = Modifier.height(14.dp))
         }
 
-        // Full-Screen Keyboard-Safe App Menu (stays composed invisibly while dragging out!)
+        // Full-Screen Keyboard-Safe App Menu (stays composed invisibly while dragging out)
         AnimatedVisibility(
             visible = showAppMenu || isDraggingFromMenu,
             enter = slideInVertically(
@@ -634,7 +762,7 @@ fun HomeLauncherScreen(
                 },
                 onLongPressMenuApp = { app -> actionApp = app },
                 onStartDragFromMenu = { app, rootPos ->
-                    startDrag(app = app, sourceShortcut = null, rootPos = rootPos)
+                    startDrag(app, DragSource.APP_MENU, null, rootPos)
                 },
                 onUpdateDrag = ::updateDrag,
                 onEndDrag = ::finishDrag,
@@ -680,7 +808,7 @@ fun HomeLauncherScreen(
         }
     }
 
-    // Long-press quick actions bottom sheet
+    // Long-press app quick actions bottom sheet
     val selected = actionApp
     if (selected != null) {
         val isPinned = uiState.dockApps.any { it.packageName == selected.packageName }
@@ -708,7 +836,7 @@ fun HomeLauncherScreen(
         )
     }
 
-    // Long-press page indicator options (Add / Remove Home page)
+    // Long-press Home empty space / page dots options (Add widget, Add/Remove page, Appearance)
     if (showPageOptionsSheet) {
         val currentPage = pagerState.currentPage
         ModalBottomSheet(
@@ -726,6 +854,17 @@ fun HomeLauncherScreen(
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.home_add_widget)) },
+                    leadingContent = { Icon(Icons.Outlined.Widgets, contentDescription = null) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier
+                        .clickable {
+                            showPageOptionsSheet = false
+                            showWidgetPicker = true
+                        }
+                        .testTag("home_page_action_add_widget"),
+                )
                 if (basePageCount < LauncherViewModel.MAX_HOME_PAGES) {
                     ListItem(
                         headlineContent = { Text(stringResource(R.string.home_add_page)) },
@@ -781,6 +920,35 @@ fun HomeLauncherScreen(
         }
     }
 
+    if (showWidgetPicker) {
+        val hasClock = config.placedWidgets.any { it.type == WidgetType.POLARIZ_CLOCK }
+        WidgetPickerSheet(
+            systemWidgets = systemWidgetOptions,
+            hasClockWidget = hasClock,
+            onAddClockWidget = { onAddClockWidget(pagerState.currentPage) },
+            onSelectSystemWidget = { option ->
+                onRequestAddSystemWidget(option, pagerState.currentPage)
+            },
+            onDismiss = { showWidgetPicker = false },
+        )
+    }
+
+    val widgetForActions = selectedWidget
+    if (widgetForActions != null) {
+        WidgetActionsSheet(
+            widget = widgetForActions,
+            onDismiss = { selectedWidget = null },
+            onMoveToPage = { targetPage ->
+                onMoveWidgetToPage(widgetForActions, targetPage)
+                scope.launch {
+                    pagerState.animateScrollToPage(targetPage.coerceIn(0, LauncherViewModel.MAX_HOME_PAGES - 1))
+                }
+            },
+            onCustomizeClock = { onOpenSettings("studio") },
+            onRemove = { onRemoveWidget(widgetForActions) },
+        )
+    }
+
     val pendingRemovePage = confirmRemovePageIndex
     if (pendingRemovePage != null) {
         AlertDialog(
@@ -833,6 +1001,7 @@ private fun HomeDropGrid(
     activeDrag: ActiveDrag?,
     onLaunchApp: (InstalledApp) -> Unit,
     onLongPressOnly: (InstalledApp) -> Unit,
+    onLongPressEmptySpace: () -> Unit,
     onStartDrag: (InstalledApp, HomeShortcut, Offset) -> Unit,
     onUpdateDrag: (Offset) -> Unit,
     onEndDrag: () -> Unit,
@@ -852,15 +1021,18 @@ private fun HomeDropGrid(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 for (col in 0 until cols) {
-                    val shortcut = shortcuts.firstOrNull { it.col.coerceIn(0, cols - 1) == col && it.row == row }
+                    val shortcut = shortcuts.firstOrNull {
+                        it.col.coerceIn(0, cols - 1) == col && it.row.coerceIn(0, rows - 1) == row
+                    }
                     val app = shortcut?.let { s -> installedApps.firstOrNull { it.uniqueKey == s.uniqueKey } }
                     val isHovered = activeDrag != null &&
                         activeDrag.isOverGrid &&
                         activeDrag.hoverPage == page &&
                         activeDrag.hoverCol == col &&
                         activeDrag.hoverRow == row
-                    val isSourceBeingDragged = activeDrag?.sourceShortcut?.uniqueKey != null &&
-                        activeDrag.sourceShortcut.uniqueKey == shortcut?.uniqueKey
+                    val isSourceBeingDragged = activeDrag?.source == DragSource.HOME_GRID &&
+                        activeDrag.sourceShortcut?.uniqueKey == shortcut?.uniqueKey &&
+                        shortcut != null
 
                     Box(
                         modifier = Modifier
@@ -876,6 +1048,17 @@ private fun HomeDropGrid(
                                         .background(Color.White.copy(alpha = 0.06f))
                                         .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
                                     else -> Modifier
+                                },
+                            )
+                            .then(
+                                if (shortcut == null && activeDrag == null) {
+                                    Modifier.pointerInput(page, col, row) {
+                                        detectTapGestures(
+                                            onLongPress = { onLongPressEmptySpace() },
+                                        )
+                                    }
+                                } else {
+                                    Modifier
                                 },
                             ),
                         contentAlignment = Alignment.Center,
@@ -1031,129 +1214,5 @@ private fun DraggableHomeAppCell(
             showLabel = config.showLabels,
             polarizSpec = polarizSpec,
         )
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun HomeFloatingDock(
-    dockApps: List<InstalledApp>,
-    config: LauncherConfig,
-    polarizIconMap: Map<String, PolarizGlyphSpec>,
-    lightFg: Boolean,
-    accent: Color,
-    onLaunchApp: (InstalledApp) -> Unit,
-    onLongPressApp: (InstalledApp) -> Unit,
-) {
-    if (dockApps.isEmpty()) return
-
-    val dockShape = when (config.dockStyle) {
-        DockStyle.FLOATING_PILL -> RoundedCornerShape(24.dp)
-        DockStyle.FROSTED_BAR -> RoundedCornerShape(18.dp)
-        DockStyle.MINIMAL -> RoundedCornerShape(14.dp)
-    }
-    val dockBgBrush = when (config.dockStyle) {
-        DockStyle.MINIMAL -> SolidColor(Color.Transparent)
-        DockStyle.FLOATING_PILL -> Brush.verticalGradient(
-            colors = if (lightFg) {
-                listOf(
-                    Color(0xFF6B9DD6).copy(alpha = 0.44f),
-                    Color(0xFF2D568A).copy(alpha = 0.56f),
-                )
-            } else {
-                listOf(
-                    Color.White.copy(alpha = 0.72f),
-                    Color(0xFFDCEAF8).copy(alpha = 0.60f),
-                )
-            },
-        )
-        DockStyle.FROSTED_BAR -> Brush.verticalGradient(
-            colors = if (lightFg) {
-                listOf(
-                    Color(0xFF1D3E6B).copy(alpha = 0.72f),
-                    Color(0xFF112645).copy(alpha = 0.80f),
-                )
-            } else {
-                listOf(
-                    Color.White.copy(alpha = 0.86f),
-                    Color(0xFFD5E4F3).copy(alpha = 0.78f),
-                )
-            },
-        )
-    }
-    val dockRimBrush = when (config.dockStyle) {
-        DockStyle.MINIMAL -> SolidColor(Color.Transparent)
-        else -> Brush.verticalGradient(
-            colors = if (lightFg) {
-                listOf(
-                    Color(0xFFEAF5FF).copy(alpha = 0.72f),
-                    Color(0xFF8CC4F0).copy(alpha = 0.30f),
-                )
-            } else {
-                listOf(
-                    Color.White.copy(alpha = 0.90f),
-                    Color(0xFF7CA4CC).copy(alpha = 0.30f),
-                )
-            },
-        )
-    }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(dockShape)
-            .background(dockBgBrush)
-            .then(
-                if (config.dockStyle != DockStyle.MINIMAL) {
-                    Modifier.border(1.2.dp, dockRimBrush, dockShape)
-                } else {
-                    Modifier
-                },
-            )
-            .padding(horizontal = 10.dp, vertical = 4.dp)
-            .testTag("home_floating_dock"),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        dockApps.forEach { app ->
-            val interactionSource = remember { MutableInteractionSource() }
-            val pressed by interactionSource.collectIsPressedAsState()
-            val pressScale by animateFloatAsState(
-                targetValue = if (pressed) 0.86f else 1f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMedium,
-                ),
-                label = "dock_press_scale",
-            )
-
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .graphicsLayer {
-                        scaleX = pressScale
-                        scaleY = pressScale
-                    }
-                    .clip(RoundedCornerShape(14.dp))
-                    .combinedClickable(
-                        interactionSource = interactionSource,
-                        indication = null,
-                        onClick = { onLaunchApp(app) },
-                        onLongClick = { onLongPressApp(app) },
-                    )
-                    .testTag("dock_app_${app.packageName}"),
-            ) {
-                ThemedAppIcon(
-                    app = app,
-                    config = config,
-                    iconSize = (config.iconSizeDp - 16f).coerceIn(38f, 44f).dp,
-                    lightForeground = lightFg,
-                    showLabel = false,
-                    polarizSpec = polarizIconMap[app.uniqueKey],
-                )
-            }
-        }
     }
 }

@@ -1,5 +1,9 @@
 package com.example
 
+import android.app.Activity
+import android.appwidget.AppWidgetHost
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -68,8 +72,12 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.PlacedWidget
+import com.example.data.WidgetType
 import com.example.data.parseHexColor
 import com.example.ui.LauncherViewModel
+import com.example.ui.components.APPWIDGET_HOST_ID
+import com.example.ui.components.SystemWidgetOption
 import com.example.ui.screens.HomeLauncherScreen
 import com.example.ui.screens.StudioCustomizerScreen
 import com.example.ui.screens.SystemSetupScreen
@@ -98,15 +106,38 @@ private val settingsTabs = listOf(
     SettingsTab(ROUTE_SYSTEM, "System", "tab_system"),
 )
 
+private data class PendingWidgetBind(
+    val appWidgetId: Int,
+    val info: AppWidgetProviderInfo,
+    val targetPage: Int,
+    val spanRows: Int,
+)
+
 class MainActivity : ComponentActivity() {
     private val homePressSignal = mutableIntStateOf(0)
+    private var appWidgetHost: AppWidgetHost? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val host = runCatching { AppWidgetHost(applicationContext, APPWIDGET_HOST_ID) }.getOrNull()
+        appWidgetHost = host
         setContent {
-            PolarizAtelierApp(homePressSignal = homePressSignal.intValue)
+            PolarizAtelierApp(
+                homePressSignal = homePressSignal.intValue,
+                appWidgetHost = host,
+            )
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        runCatching { appWidgetHost?.startListening() }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        runCatching { appWidgetHost?.stopListening() }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -123,6 +154,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun PolarizAtelierApp(
     homePressSignal: Int,
+    appWidgetHost: AppWidgetHost?,
     viewModel: LauncherViewModel = viewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -130,8 +162,97 @@ private fun PolarizAtelierApp(
     val accent = remember(config.accentHex) { parseHexColor(config.accentHex) }
     val secondary = remember(config.secondaryHex) { parseHexColor(config.secondaryHex) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     var activeRoute by remember { mutableStateOf(ROUTE_HOME) }
+    var pendingBind by remember { mutableStateOf<PendingWidgetBind?>(null) }
+
+    val configureWidgetLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val pending = pendingBind
+        pendingBind = null
+        if (pending != null) {
+            if (result.resultCode == Activity.RESULT_OK) {
+                viewModel.addSystemWidget(
+                    appWidgetId = pending.appWidgetId,
+                    page = pending.targetPage,
+                    providerPackage = pending.info.provider.packageName,
+                    providerClass = pending.info.provider.className,
+                    spanRows = pending.spanRows,
+                )
+            } else {
+                runCatching { appWidgetHost?.deleteAppWidgetId(pending.appWidgetId) }
+            }
+        }
+    }
+
+    fun finalizeOrConfigureWidget(pending: PendingWidgetBind) {
+        val configureComponent = pending.info.configure
+        if (configureComponent != null) {
+            val cfgIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE).apply {
+                component = configureComponent
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, pending.appWidgetId)
+            }
+            val launched = runCatching {
+                configureWidgetLauncher.launch(cfgIntent)
+                true
+            }.getOrDefault(false)
+            if (launched) return
+        }
+        pendingBind = null
+        viewModel.addSystemWidget(
+            appWidgetId = pending.appWidgetId,
+            page = pending.targetPage,
+            providerPackage = pending.info.provider.packageName,
+            providerClass = pending.info.provider.className,
+            spanRows = pending.spanRows,
+        )
+    }
+
+    val bindWidgetLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val pending = pendingBind ?: return@rememberLauncherForActivityResult
+        if (result.resultCode == Activity.RESULT_OK) {
+            finalizeOrConfigureWidget(pending)
+        } else {
+            runCatching { appWidgetHost?.deleteAppWidgetId(pending.appWidgetId) }
+            pendingBind = null
+        }
+    }
+
+    fun requestAddSystemWidget(option: SystemWidgetOption, targetPage: Int) {
+        val host = appWidgetHost ?: return
+        val manager = AppWidgetManager.getInstance(context) ?: return
+        val appWidgetId = runCatching { host.allocateAppWidgetId() }.getOrNull() ?: return
+        val pending = PendingWidgetBind(
+            appWidgetId = appWidgetId,
+            info = option.info,
+            targetPage = targetPage,
+            spanRows = option.spanRows,
+        )
+        pendingBind = pending
+        val alreadyAllowed = runCatching {
+            manager.bindAppWidgetIdIfAllowed(appWidgetId, option.info.provider)
+        }.getOrDefault(false)
+        if (alreadyAllowed) {
+            finalizeOrConfigureWidget(pending)
+        } else {
+            val bindIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND).apply {
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, option.info.provider)
+            }
+            val launched = runCatching {
+                bindWidgetLauncher.launch(bindIntent)
+                true
+            }.getOrDefault(false)
+            if (!launched) {
+                runCatching { host.deleteAppWidgetId(appWidgetId) }
+                pendingBind = null
+            }
+        }
+    }
 
     LaunchedEffect(homePressSignal) {
         if (homePressSignal > 0 && activeRoute != ROUTE_HOME) {
@@ -193,6 +314,7 @@ private fun PolarizAtelierApp(
                         HomeLauncherScreen(
                             uiState = uiState,
                             homePressSignal = homePressSignal,
+                            appWidgetHost = appWidgetHost,
                             onLaunchApp = viewModel::launchApp,
                             onTogglePin = viewModel::togglePinned,
                             onOpenAppInfo = viewModel::openAppInfo,
@@ -201,8 +323,26 @@ private fun PolarizAtelierApp(
                             onPlaceShortcut = viewModel::placeHomeShortcut,
                             onAddAppToHome = viewModel::addAppToHomePage,
                             onRemoveShortcut = viewModel::removeHomeShortcut,
+                            onReorderDockApp = viewModel::reorderDockApp,
+                            onDropAppOnDock = viewModel::dropAppOnDock,
+                            onMoveDockAppToHome = viewModel::moveDockAppToHome,
+                            onRemoveDockApp = viewModel::removeDockApp,
                             onAddHomePage = viewModel::addHomePage,
-                            onRemoveHomePage = viewModel::removeHomePage,
+                            onRemoveHomePage = { pageIndex ->
+                                config.placedWidgets
+                                    .filter { it.page == pageIndex && it.type == WidgetType.SYSTEM && it.appWidgetId != -1 }
+                                    .forEach { w -> runCatching { appWidgetHost?.deleteAppWidgetId(w.appWidgetId) } }
+                                viewModel.removeHomePage(pageIndex)
+                            },
+                            onAddClockWidget = viewModel::addPolarizClockWidget,
+                            onRequestAddSystemWidget = ::requestAddSystemWidget,
+                            onRemoveWidget = { widget: PlacedWidget ->
+                                if (widget.type == WidgetType.SYSTEM && widget.appWidgetId != -1) {
+                                    runCatching { appWidgetHost?.deleteAppWidgetId(widget.appWidgetId) }
+                                }
+                                viewModel.removeWidget(widget)
+                            },
+                            onMoveWidgetToPage = viewModel::moveWidgetToPage,
                             onSearchQueryChange = viewModel::updateSearchQuery,
                             onOpenSettings = { targetTab -> activeRoute = targetTab },
                         )

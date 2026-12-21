@@ -36,6 +36,8 @@ class LauncherPreferencesRepository(private val context: Context) {
         val PINNED_PACKAGES = stringPreferencesKey("pinned_packages")
         val HOME_SHORTCUTS = stringPreferencesKey("home_shortcuts")
         val HOME_PAGE_COUNT = intPreferencesKey("home_page_count")
+        val PLACED_WIDGETS = stringPreferencesKey("placed_widgets")
+        val DEFAULT_WIDGETS_SEEDED = booleanPreferencesKey("default_widgets_seeded")
     }
 
     val configFlow: Flow<LauncherConfig> = context.atelierDataStore.data
@@ -71,6 +73,12 @@ class LauncherPreferencesRepository(private val context: Context) {
                     ?: emptyList(),
                 homeShortcuts = decodeShortcuts(prefs[Keys.HOME_SHORTCUTS]),
                 homePageCount = (prefs[Keys.HOME_PAGE_COUNT] ?: 2).coerceIn(1, 6),
+                placedWidgets = if (prefs[Keys.DEFAULT_WIDGETS_SEEDED] == true) {
+                    decodeWidgets(prefs[Keys.PLACED_WIDGETS])
+                } else {
+                    listOf(PlacedWidget.polarizClock(0))
+                },
+                hasSeededDefaultWidgets = prefs[Keys.DEFAULT_WIDGETS_SEEDED] ?: true,
             )
         }
 
@@ -97,6 +105,8 @@ class LauncherPreferencesRepository(private val context: Context) {
             prefs[Keys.PINNED_PACKAGES] = config.pinnedPackages.joinToString(",")
             prefs[Keys.HOME_SHORTCUTS] = encodeShortcuts(config.homeShortcuts)
             prefs[Keys.HOME_PAGE_COUNT] = config.homePageCount.coerceIn(1, 6)
+            prefs[Keys.PLACED_WIDGETS] = encodeWidgets(config.placedWidgets)
+            prefs[Keys.DEFAULT_WIDGETS_SEEDED] = true
         }
     }
 
@@ -125,6 +135,35 @@ class LauncherPreferencesRepository(private val context: Context) {
                 )
             }
             .distinctBy { it.uniqueKey }
+            .toList()
+    }
+
+    private fun encodeWidgets(widgets: List<PlacedWidget>): String =
+        widgets.joinToString("\n") {
+            "${it.id}|${it.type.name}|${it.page}|${it.appWidgetId}|${it.spanRows}|${it.providerPackage}|${it.providerClass}"
+        }
+
+    private fun decodeWidgets(raw: String?): List<PlacedWidget> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return raw.lineSequence()
+            .mapNotNull { line ->
+                val parts = line.split("|")
+                if (parts.size < 5) return@mapNotNull null
+                val type = runCatching { WidgetType.valueOf(parts[1]) }.getOrNull() ?: return@mapNotNull null
+                val page = parts[2].toIntOrNull()?.coerceAtLeast(0) ?: 0
+                val appWidgetId = parts[3].toIntOrNull() ?: -1
+                val spanRows = parts[4].toIntOrNull()?.coerceIn(1, 4) ?: 2
+                PlacedWidget(
+                    id = parts[0],
+                    type = type,
+                    page = page,
+                    appWidgetId = appWidgetId,
+                    spanRows = spanRows,
+                    providerPackage = parts.getOrNull(5).orEmpty(),
+                    providerClass = parts.getOrNull(6).orEmpty(),
+                )
+            }
+            .distinctBy { it.id }
             .toList()
     }
 }
