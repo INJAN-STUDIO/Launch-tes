@@ -6,7 +6,11 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
 import android.graphics.drawable.Drawable
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.ViewGroup
+import kotlin.math.hypot
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,7 +38,6 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
@@ -54,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,7 +87,83 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.ceil
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+
 const val APPWIDGET_HOST_ID = 1024
+
+class PolarizAppWidgetHost(
+    context: Context,
+    hostId: Int,
+) : AppWidgetHost(context, hostId) {
+    override fun onCreateView(
+        context: Context,
+        appWidgetId: Int,
+        appWidget: AppWidgetProviderInfo?,
+    ): AppWidgetHostView = PolarizAppWidgetHostView(context)
+}
+
+class PolarizAppWidgetHostView(context: Context) : AppWidgetHostView(context) {
+    var onLongPressListener: (() -> Unit)? = null
+
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    private val longPressTimeoutMs = ViewConfiguration.getLongPressTimeout().toLong()
+    private var downX = 0f
+    private var downY = 0f
+    private var longPressFired = false
+
+    private val longPressRunnable = Runnable {
+        longPressFired = true
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        parent?.requestDisallowInterceptTouchEvent(true)
+        onLongPressListener?.invoke()
+    }
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = ev.x
+                downY = ev.y
+                longPressFired = false
+                removeCallbacks(longPressRunnable)
+                postDelayed(longPressRunnable, longPressTimeoutMs)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (longPressFired) return true
+                if (hypot(ev.x - downX, ev.y - downY) > touchSlop) {
+                    removeCallbacks(longPressRunnable)
+                }
+            }
+            MotionEvent.ACTION_UP,
+            MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(longPressRunnable)
+                if (longPressFired) {
+                    longPressFired = false
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+            removeCallbacks(longPressRunnable)
+            if (longPressFired) {
+                longPressFired = false
+                return true
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(longPressRunnable)
+        super.onDetachedFromWindow()
+    }
+}
 
 data class SystemWidgetOption(
     val info: AppWidgetProviderInfo,
@@ -134,6 +214,7 @@ private fun estimateSpan(minSizeDp: Int): Int {
     return ceil((minSizeDp + 30) / 70.0).toInt().coerceIn(1, 4)
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SystemWidgetCard(
     widget: PlacedWidget,
@@ -142,6 +223,8 @@ fun SystemWidgetCard(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    val latestOnOpenOptions by rememberUpdatedState(onOpenOptions)
     val providerInfo = remember(widget.appWidgetId) {
         runCatching {
             AppWidgetManager.getInstance(context)?.getAppWidgetInfo(widget.appWidgetId)
@@ -162,31 +245,23 @@ fun SystemWidgetCard(
                 .clip(shape)
                 .background(Color(0xFF142D4E).copy(alpha = 0.45f))
                 .border(1.dp, Color.White.copy(alpha = 0.28f), shape)
-                .padding(horizontal = 16.dp),
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        latestOnOpenOptions()
+                    },
+                )
+                .padding(horizontal = 16.dp)
+                .testTag("system_widget_unavailable_${widget.id}"),
             contentAlignment = Alignment.CenterStart,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Widget unavailable",
-                    fontFamily = PlusJakartaSansFontFamily,
-                    fontSize = 13.sp,
-                    color = Color.White.copy(alpha = 0.8f),
-                )
-                IconButton(
-                    onClick = onOpenOptions,
-                    modifier = Modifier.testTag("widget_options_${widget.id}"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.MoreHoriz,
-                        contentDescription = stringResource(R.string.home_widget_options_desc),
-                        tint = Color.White,
-                    )
-                }
-            }
+            Text(
+                text = "Widget unavailable · Hold to remove",
+                fontFamily = PlusJakartaSansFontFamily,
+                fontSize = 13.sp,
+                color = Color.White.copy(alpha = 0.8f),
+            )
         }
         return
     }
@@ -220,39 +295,23 @@ fun SystemWidgetCard(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
                     )
+                    if (hostView is PolarizAppWidgetHostView) {
+                        hostView.onLongPressListener = { latestOnOpenOptions() }
+                    }
                     hostView
                 }.getOrElse {
                     android.widget.FrameLayout(ctx)
+                }
+            },
+            update = { view ->
+                if (view is PolarizAppWidgetHostView) {
+                    view.onLongPressListener = { latestOnOpenOptions() }
                 }
             },
             modifier = Modifier
                 .fillMaxSize()
                 .padding(4.dp),
         )
-
-        // Subtle top-right options button so interactive/scrollable widgets can always be moved or removed
-        IconButton(
-            onClick = onOpenOptions,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .testTag("widget_options_${widget.id}"),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF0E223D).copy(alpha = 0.62f))
-                    .border(0.8.dp, Color.White.copy(alpha = 0.35f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.MoreHoriz,
-                    contentDescription = stringResource(R.string.home_widget_options_desc),
-                    tint = Color.White,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-        }
     }
 }
 

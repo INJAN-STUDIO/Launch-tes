@@ -77,6 +77,7 @@ import com.example.data.WidgetType
 import com.example.data.parseHexColor
 import com.example.ui.LauncherViewModel
 import com.example.ui.components.APPWIDGET_HOST_ID
+import com.example.ui.components.PolarizAppWidgetHost
 import com.example.ui.components.SystemWidgetOption
 import com.example.ui.screens.HomeLauncherScreen
 import com.example.ui.screens.StudioCustomizerScreen
@@ -120,7 +121,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val host = runCatching { AppWidgetHost(applicationContext, APPWIDGET_HOST_ID) }.getOrNull()
+        val host = runCatching { PolarizAppWidgetHost(applicationContext, APPWIDGET_HOST_ID) }.getOrNull()
         appWidgetHost = host
         setContent {
             PolarizAtelierApp(
