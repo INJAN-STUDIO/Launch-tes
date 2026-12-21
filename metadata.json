@@ -1,0 +1,6 @@
+{
+  "name": "Atelier",
+  "description": "A native Android launcher and theme studio featuring curated minimal themes, custom icon packs, live wallpaper previews, and instant home-screen customization.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

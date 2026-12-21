@@ -1,0 +1,128 @@
+package com.example.data
+
+import android.graphics.drawable.Drawable
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.dp
+
+enum class IconShapeStyle(val label: String) {
+    SQUIRCLE("Squircle"),
+    CIRCLE("Circle"),
+    ROUNDED("Rounded"),
+    TEARDROP("Drop"),
+    SHARP("Square"),
+    ;
+
+    fun toShape(): Shape = when (this) {
+        SQUIRCLE -> RoundedCornerShape(percent = 30)
+        CIRCLE -> CircleShape
+        ROUNDED -> RoundedCornerShape(percent = 20)
+        TEARDROP -> RoundedCornerShape(topStartPercent = 50, topEndPercent = 50, bottomEndPercent = 50, bottomStartPercent = 14)
+        SHARP -> RoundedCornerShape(6.dp)
+    }
+}
+
+enum class IconFinishStyle(val label: String) {
+    ORIGINAL("Original"),
+    MONOCHROME("Mono"),
+    GLASS("Glass"),
+    SOFT_TINT("Tinted"),
+}
+
+enum class ClockStyle(val label: String) {
+    EDITORIAL("Editorial"),
+    STACKED("Stacked"),
+    MONO("Terminal"),
+    GLASS_PILL("Glass Pill"),
+}
+
+enum class DockStyle(val label: String) {
+    FLOATING_PILL("Pill"),
+    FROSTED_BAR("Frosted"),
+    MINIMAL("Minimal"),
+}
+
+enum class ThemeCategory(val label: String) {
+    ALL("All"),
+    DARK("Dark"),
+    LIGHT("Light"),
+    MINIMAL("Minimal"),
+    GLASS("Glass"),
+}
+
+sealed interface WallpaperAsset {
+    val id: String
+    val title: String
+
+    data class DrawableAsset(
+        override val id: String,
+        override val title: String,
+        @DrawableRes val resId: Int,
+        val isDarkBackdrop: Boolean,
+    ) : WallpaperAsset
+
+    data class GradientAsset(
+        override val id: String,
+        override val title: String,
+        val topColor: Color,
+        val midColor: Color,
+        val bottomColor: Color,
+        val isDarkBackdrop: Boolean,
+    ) : WallpaperAsset
+}
+
+data class LauncherThemePreset(
+    val id: String,
+    val name: String,
+    val tagline: String,
+    val categories: Set<ThemeCategory>,
+    val isDark: Boolean,
+    val wallpaperId: String,
+    val accentHex: String,
+    val secondaryHex: String,
+    val iconShape: IconShapeStyle,
+    val iconFinish: IconFinishStyle,
+    val clockStyle: ClockStyle,
+    val dockStyle: DockStyle,
+    val wallpaperDim: Float,
+    val gridColumns: Int,
+    val showLabels: Boolean,
+    val iconSizeDp: Float,
+    val previewSwatches: List<String>,
+)
+
+data class LauncherConfig(
+    val activeThemeId: String = "obsidian",
+    val wallpaperId: String = "wall_obsidian",
+    val customWallpaperUri: String? = null,
+    val wallpaperDim: Float = 0.24f,
+    val iconShape: IconShapeStyle = IconShapeStyle.SQUIRCLE,
+    val iconFinish: IconFinishStyle = IconFinishStyle.ORIGINAL,
+    val iconSizeDp: Float = 54f,
+    val clockStyle: ClockStyle = ClockStyle.EDITORIAL,
+    val gridColumns: Int = 4,
+    val showLabels: Boolean = true,
+    val dockStyle: DockStyle = DockStyle.FLOATING_PILL,
+    val accentHex: String = "#F2CC8F",
+    val secondaryHex: String = "#81B29A",
+    val isDark: Boolean = true,
+    val pinnedPackages: List<String> = emptyList(),
+)
+
+data class InstalledApp(
+    val packageName: String,
+    val activityName: String,
+    val label: String,
+    val icon: Drawable?,
+) {
+    val uniqueKey: String get() = "$packageName/$activityName"
+}
+
+fun parseHexColor(hex: String, fallback: Color = Color(0xFFF2CC8F)): Color = try {
+    Color(android.graphics.Color.parseColor(hex))
+} catch (_: IllegalArgumentException) {
+    fallback
+}
