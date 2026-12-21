@@ -29,19 +29,44 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Configure Android SDK and install API 37
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "Using ANDROID_HOME=$SDK_ROOT"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "sdk.dir=$SDK_ROOT" > local.properties
 
-      - name: Accept Android SDK licenses
-        run: yes | sdkmanager --licenses || true
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(which sdkmanager || true)"
+          fi
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found, downloading Android command-line tools..."
+            mkdir -p "$SDK_ROOT/cmdline-tools"
+            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o /tmp/cmdline-tools.zip
+            unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-tools
+            mv /tmp/cmdline-tools/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
+            rm -rf /tmp/cmdline-tools /tmp/cmdline-tools.zip
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          fi
+
+          echo "Using sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platform-tools" || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "build-tools;37.0.0" || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-37.0" || \
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-37" || true
+
+          ls -la "$SDK_ROOT/platforms" "$SDK_ROOT/build-tools" || true
 
       - name: Ensure debug keystore exists for signing
         run: |
           if [ ! -f debug.keystore ]; then
-            if [ -f debug.keystore.base64 ]; then
-              base64 -d debug.keystore.base64 > debug.keystore
+            if [ -f debug.keystore.base64 ] && base64 -di debug.keystore.base64 > debug.keystore 2>/dev/null && [ -s debug.keystore ]; then
               echo "Restored debug.keystore from debug.keystore.base64"
             else
+              rm -f debug.keystore
               keytool -genkeypair -v \
                 -keystore debug.keystore \
                 -storepass android \
@@ -58,11 +83,21 @@ jobs:
       - name: Build Debug APK
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+          ./gradlew :app:assembleDebug \
+            --no-daemon \
+            --no-configuration-cache \
+            -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" \
+            --stacktrace
 
-      - name: Copy APK with friendly filename
+      - name: Prepare APK filename
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk Atelier-debug.apk
+          APK_PATH="$(find app/build/outputs/apk/debug -name '*.apk' -type f | head -n 1)"
+          if [ -z "$APK_PATH" ]; then
+            echo "No APK found in app/build/outputs/apk/debug"
+            exit 1
+          fi
+          cp "$APK_PATH" Atelier-debug.apk
+          ls -lh Atelier-debug.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -72,6 +107,7 @@ jobs:
           retention-days: 30
 
       - name: Publish downloadable APK to GitHub Releases
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
