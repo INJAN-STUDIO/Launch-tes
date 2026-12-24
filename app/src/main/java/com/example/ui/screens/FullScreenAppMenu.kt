@@ -265,6 +265,90 @@ fun FullScreenAppMenu(
             }
         }
 
+        // Recently opened apps dock pinned at the top of the App Menu (hides while searching)
+        val recentApps = uiState.recentApps
+        androidx.compose.animation.AnimatedVisibility(
+            visible = uiState.searchQuery.isBlank() && recentApps.isNotEmpty(),
+            enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.expandVertically(),
+            exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.shrinkVertically(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp, bottom = 12.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xFF6B9DD6).copy(alpha = 0.28f),
+                                Color(0xFF1E3F6B).copy(alpha = 0.42f),
+                            ),
+                        ),
+                    )
+                    .border(
+                        width = 1.dp,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.46f),
+                                Color.White.copy(alpha = 0.14f),
+                            ),
+                        ),
+                        shape = RoundedCornerShape(24.dp),
+                    )
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .testTag("drawer_recent_dock"),
+            ) {
+                Text(
+                    text = stringResource(R.string.drawer_recent_title).uppercase(),
+                    fontFamily = PlusJakartaSansFontFamily,
+                    fontSize = 10.sp,
+                    letterSpacing = 1.2.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = PolarizCyan.copy(alpha = 0.88f),
+                    modifier = Modifier.padding(start = 6.dp, bottom = 6.dp),
+                )
+                val recentIconSize = (uiState.config.iconSizeDp - 4f).coerceIn(46f, 54f).dp
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    repeat(5) { index ->
+                        val recentApp = recentApps.getOrNull(index)
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (recentApp != null) {
+                                androidx.compose.runtime.key(recentApp.uniqueKey) {
+                                    DraggableMenuAppTile(
+                                        app = recentApp,
+                                        uiState = uiState,
+                                        iconSize = recentIconSize,
+                                        showLabel = uiState.config.showLabels,
+                                        onLaunch = {
+                                            focusManager.clearFocus()
+                                            onLaunchApp(recentApp)
+                                        },
+                                        onLongPressOnly = {
+                                            focusManager.clearFocus()
+                                            onLongPressMenuApp(recentApp)
+                                        },
+                                        onStartDrag = { rootPos ->
+                                            focusManager.clearFocus()
+                                            onStartDragFromMenu(recentApp, rootPos)
+                                        },
+                                        onUpdateDrag = onUpdateDrag,
+                                        onEndDrag = onEndDrag,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Full-screen app grid anchored strictly at the TOP so search results sit right above the keyboard
         val apps = uiState.filteredDrawerApps
         if (apps.isEmpty()) {
@@ -340,6 +424,7 @@ private fun DraggableMenuAppTile(
     onStartDrag: (Offset) -> Unit,
     onUpdateDrag: (Offset) -> Unit,
     onEndDrag: () -> Unit,
+    showLabel: Boolean = uiState.config.showLabels,
 ) {
     val haptics = LocalHapticFeedback.current
     var pressed by remember { mutableStateOf(false) }
@@ -452,7 +537,7 @@ private fun DraggableMenuAppTile(
             config = uiState.config,
             iconSize = iconSize,
             lightForeground = true,
-            showLabel = uiState.config.showLabels,
+            showLabel = showLabel,
             polarizSpec = uiState.polarizIconMap[app.uniqueKey],
         )
     }

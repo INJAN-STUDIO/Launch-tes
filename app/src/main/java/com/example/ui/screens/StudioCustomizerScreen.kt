@@ -251,8 +251,8 @@ fun StudioCustomizerScreen(
                         ) {
                             when (asset) {
                                 is WallpaperAsset.DrawableAsset -> {
-                                    Image(
-                                        painter = painterResource(id = asset.resId),
+                                    coil.compose.AsyncImage(
+                                        model = asset.resId,
                                         contentDescription = asset.title,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize(),

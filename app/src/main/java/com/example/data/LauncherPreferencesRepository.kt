@@ -8,13 +8,17 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
-import java.io.IOException
 
-private val Context.atelierDataStore: DataStore<Preferences> by preferencesDataStore(name = "polariz_atelier_prefs")
+private val Context.atelierDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "polariz_atelier_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 class LauncherPreferencesRepository(private val context: Context) {
 
@@ -41,12 +45,12 @@ class LauncherPreferencesRepository(private val context: Context) {
         val DEFAULT_DOCK_SEEDED = booleanPreferencesKey("default_dock_seeded")
         val PINNED_SHORTCUTS = stringPreferencesKey("pinned_shortcuts")
         val HOME_FOLDERS = stringPreferencesKey("home_folders")
+        val RECENT_APP_KEYS = stringPreferencesKey("recent_app_keys")
     }
 
     val configFlow: Flow<LauncherConfig> = context.atelierDataStore.data
-        .catch { e ->
-            if (e is IOException) emit(androidx.datastore.preferences.core.emptyPreferences())
-            else throw e
+        .catch {
+            emit(emptyPreferences())
         }
         .map { prefs ->
             val defaultPreset = ThemeCatalog.presets.first()
@@ -89,11 +93,13 @@ class LauncherPreferencesRepository(private val context: Context) {
                 hasSeededDefaultDock = dockSeeded,
                 pinnedShortcuts = decodePinnedShortcuts(prefs[Keys.PINNED_SHORTCUTS]),
                 homeFolders = decodeFolders(prefs[Keys.HOME_FOLDERS]),
+                recentAppKeys = decodeRecentAppKeys(prefs[Keys.RECENT_APP_KEYS]),
             )
         }
 
     suspend fun saveConfig(config: LauncherConfig) {
-        context.atelierDataStore.edit { prefs ->
+        runCatching {
+            context.atelierDataStore.edit { prefs ->
             prefs[Keys.ACTIVE_THEME_ID] = config.activeThemeId
             prefs[Keys.WALLPAPER_ID] = config.wallpaperId
             if (config.customWallpaperUri.isNullOrBlank()) {
@@ -120,6 +126,8 @@ class LauncherPreferencesRepository(private val context: Context) {
             prefs[Keys.DEFAULT_DOCK_SEEDED] = config.hasSeededDefaultDock
             prefs[Keys.PINNED_SHORTCUTS] = encodePinnedShortcuts(config.pinnedShortcuts)
             prefs[Keys.HOME_FOLDERS] = encodeFolders(config.homeFolders)
+            prefs[Keys.RECENT_APP_KEYS] = encodeRecentAppKeys(config.recentAppKeys)
+            }
         }
     }
 
@@ -129,7 +137,8 @@ class LauncherPreferencesRepository(private val context: Context) {
      * PinShortcutActivity or InstallShortcutReceiver while LauncherViewModel runs.
      */
     suspend fun addAndPlacePinnedShortcut(shortcut: PinnedShortcut) {
-        context.atelierDataStore.edit { prefs ->
+        runCatching {
+            context.atelierDataStore.edit { prefs ->
             val currentPinned = decodePinnedShortcuts(prefs[Keys.PINNED_SHORTCUTS])
                 .filterNot { it.id == shortcut.id }
             val nextPinned = currentPinned + shortcut
@@ -165,11 +174,14 @@ class LauncherPreferencesRepository(private val context: Context) {
             prefs[Keys.PINNED_SHORTCUTS] = encodePinnedShortcuts(nextPinned)
             prefs[Keys.HOME_SHORTCUTS] = encodeShortcuts(nextHome)
             prefs[Keys.HOME_PAGE_COUNT] = nextPageCount
+            }
         }
     }
 
     suspend fun reset() {
-        context.atelierDataStore.edit { it.clear() }
+        runCatching {
+            context.atelierDataStore.edit { it.clear() }
+        }
     }
 
     private fun encodeShortcuts(shortcuts: List<HomeShortcut>): String =
@@ -327,6 +339,20 @@ class LauncherPreferencesRepository(private val context: Context) {
                 )
             }
             .distinctBy { it.id }
+            .toList()
+    }
+
+    private fun encodeRecentAppKeys(keys: List<String>): String =
+        keys.distinct().take(10).joinToString("\n") { b64Encode(it) }
+
+    private fun decodeRecentAppKeys(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return raw.lineSequence()
+            .filter { it.isNotBlank() }
+            .map { b64Decode(it) }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(10)
             .toList()
     }
 }

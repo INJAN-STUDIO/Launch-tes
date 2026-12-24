@@ -10,6 +10,7 @@
     <string name="home_all_apps">Apps</string>
     <string name="home_customize">Settings</string>
     <string name="drawer_title">App Menu</string>
+    <string name="drawer_recent_title">Recent</string>
     <string name="drawer_empty_search">No apps match “%1$s”.</string>
     <string name="drawer_apps_count">%1$d apps</string>
     <string name="action_pin">Pin</string>

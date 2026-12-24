@@ -22,32 +22,37 @@ class InstallShortcutReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_INSTALL_SHORTCUT) return
 
-        val rawTarget = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.getParcelableExtra(Intent.EXTRA_SHORTCUT_INTENT, Intent::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            intent.getParcelableExtra(Intent.EXTRA_SHORTCUT_INTENT)
-        }
+        val rawTarget = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_SHORTCUT_INTENT, Intent::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_SHORTCUT_INTENT)
+            }
+        }.getOrNull()
         val safeTarget = PinnedShortcutStorage.sanitizeLegacyIntent(rawTarget) ?: return
-        val label = intent.getStringExtra(Intent.EXTRA_SHORTCUT_NAME)
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-            ?: return
+        val label = runCatching {
+            intent.getStringExtra(Intent.EXTRA_SHORTCUT_NAME)?.trim()
+        }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return
 
-        val iconBitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.getParcelableExtra(Intent.EXTRA_SHORTCUT_ICON, Bitmap::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            intent.getParcelableExtra(Intent.EXTRA_SHORTCUT_ICON)
-        }
-        val iconRes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.getParcelableExtra(Intent.EXTRA_SHORTCUT_ICON_RESOURCE, Intent.ShortcutIconResource::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            intent.getParcelableExtra(Intent.EXTRA_SHORTCUT_ICON_RESOURCE)
-        }
+        val iconBitmap = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_SHORTCUT_ICON, Bitmap::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_SHORTCUT_ICON)
+            }
+        }.getOrNull()
+        val iconRes = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_SHORTCUT_ICON_RESOURCE, Intent.ShortcutIconResource::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_SHORTCUT_ICON_RESOURCE)
+            }
+        }.getOrNull()
 
-        val targetUri = safeTarget.toUri(Intent.URI_INTENT_SCHEME)
+        val targetUri = runCatching { safeTarget.toUri(Intent.URI_INTENT_SCHEME) }.getOrNull() ?: return
         val sourcePkg = safeTarget.`package`
             ?: safeTarget.component?.packageName
             ?: iconRes?.packageName
@@ -58,32 +63,34 @@ class InstallShortcutReceiver : BroadcastReceiver() {
 
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                val iconPath = when {
-                    iconBitmap != null -> PinnedShortcutStorage.saveIconBitmap(appContext, stableId, iconBitmap)
-                    iconRes != null -> runCatching {
-                        val res = appContext.packageManager.getResourcesForApplication(iconRes.packageName)
-                        val resId = res.getIdentifier(iconRes.resourceName, null, null)
-                        if (resId != 0) {
-                            val d = res.getDrawable(resId, null)
-                            PinnedShortcutStorage.saveIconDrawable(appContext, stableId, d)
-                        } else {
-                            ""
-                        }
-                    }.getOrDefault("")
-                    else -> ""
+                runCatching {
+                    val iconPath = when {
+                        iconBitmap != null -> PinnedShortcutStorage.saveIconBitmap(appContext, stableId, iconBitmap)
+                        iconRes != null -> runCatching {
+                            val res = appContext.packageManager.getResourcesForApplication(iconRes.packageName)
+                            val resId = res.getIdentifier(iconRes.resourceName, null, null)
+                            if (resId != 0) {
+                                val d = res.getDrawable(resId, null)
+                                PinnedShortcutStorage.saveIconDrawable(appContext, stableId, d)
+                            } else {
+                                ""
+                            }
+                        }.getOrDefault("")
+                        else -> ""
+                    }
+                    val pinned = PinnedShortcut(
+                        id = stableId,
+                        sourcePackage = sourcePkg,
+                        shortcutId = "",
+                        legacyIntentUri = targetUri,
+                        label = label,
+                        iconPath = iconPath,
+                        isLegacy = true,
+                    )
+                    LauncherPreferencesRepository(appContext).addAndPlacePinnedShortcut(pinned)
                 }
-                val pinned = PinnedShortcut(
-                    id = stableId,
-                    sourcePackage = sourcePkg,
-                    shortcutId = "",
-                    legacyIntentUri = targetUri,
-                    label = label,
-                    iconPath = iconPath,
-                    isLegacy = true,
-                )
-                LauncherPreferencesRepository(appContext).addAndPlacePinnedShortcut(pinned)
             } finally {
-                pendingResult.finish()
+                runCatching { pendingResult.finish() }
             }
         }
     }

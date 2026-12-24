@@ -131,7 +131,7 @@ private val polarizRules: List<PolarizRule> = listOf(
     PolarizRule(
         glyphId = "phone",
         spec = PolarizGlyphSpec(Icons.Rounded.Call, Color(0xFF4DD6A8), Color(0xFF189976)),
-        exactLabels = setOf("phone", "dialer"),
+        exactLabels = setOf("phone", "dialer", "dial", "call"),
         exactPackages = setOf("com.google.android.dialer", "com.android.dialer"),
         packageSegments = setOf("dialer"),
     ),
@@ -236,11 +236,13 @@ fun buildPolarizIconMap(apps: List<InstalledApp>): Map<String, PolarizGlyphSpec>
     val usedGlyphIds = mutableSetOf<String>()
     val usedAppKeys = mutableSetOf<String>()
 
-    // Pass 1: exact package match (highest confidence)
+    // Pass 1: exact label match inside an exact known package (handles shared packages like Dialer + Contacts)
     for (rule in polarizRules) {
-        if (rule.glyphId in usedGlyphIds) continue
+        if (rule.glyphId in usedGlyphIds || rule.exactPackages.isEmpty()) continue
         val match = apps.firstOrNull { app ->
-            app.uniqueKey !in usedAppKeys && app.packageName in rule.exactPackages
+            app.uniqueKey !in usedAppKeys &&
+                app.packageName in rule.exactPackages &&
+                app.label.trim().lowercase() in rule.exactLabels
         }
         if (match != null) {
             assignments[match.uniqueKey] = rule.spec
@@ -254,6 +256,19 @@ fun buildPolarizIconMap(apps: List<InstalledApp>): Map<String, PolarizGlyphSpec>
         if (rule.glyphId in usedGlyphIds) continue
         val match = apps.firstOrNull { app ->
             app.uniqueKey !in usedAppKeys && app.label.trim().lowercase() in rule.exactLabels
+        }
+        if (match != null) {
+            assignments[match.uniqueKey] = rule.spec
+            usedGlyphIds.add(rule.glyphId)
+            usedAppKeys.add(match.uniqueKey)
+        }
+    }
+
+    // Pass 3: exact package match
+    for (rule in polarizRules) {
+        if (rule.glyphId in usedGlyphIds) continue
+        val match = apps.firstOrNull { app ->
+            app.uniqueKey !in usedAppKeys && app.packageName in rule.exactPackages
         }
         if (match != null) {
             assignments[match.uniqueKey] = rule.spec

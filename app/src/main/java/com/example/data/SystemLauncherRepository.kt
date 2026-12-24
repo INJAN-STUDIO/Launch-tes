@@ -29,23 +29,26 @@ class SystemLauncherRepository(private val context: Context) {
         val intent = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
         }
-        val resolveInfos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
-        } else {
-            @Suppress("DEPRECATION")
-            pm.queryIntentActivities(intent, 0)
-        }
+        val resolveInfos = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(intent, 0)
+            }
+        }.getOrDefault(emptyList())
 
         val myPkg = context.packageName
         resolveInfos
             .asSequence()
-            .filter { it.activityInfo.packageName != myPkg }
+            .filter { it.activityInfo?.packageName != null && it.activityInfo.packageName != myPkg }
             .mapNotNull { info ->
-                val pkg = info.activityInfo.packageName ?: return@mapNotNull null
-                val act = info.activityInfo.name ?: return@mapNotNull null
+                val activityInfo = info.activityInfo ?: return@mapNotNull null
+                val pkg = activityInfo.packageName ?: return@mapNotNull null
+                val act = activityInfo.name ?: return@mapNotNull null
                 val label = runCatching { info.loadLabel(pm).toString() }.getOrDefault(pkg)
                 val icon = runCatching { info.loadIcon(pm) }.getOrNull()
-                val flags = info.activityInfo.applicationInfo?.flags ?: 0
+                val flags = activityInfo.applicationInfo?.flags ?: 0
                 val isSystem = (flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
                     (flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
                 InstalledApp(
@@ -211,20 +214,19 @@ class SystemLauncherRepository(private val context: Context) {
             val customUri = config.customWallpaperUri
             if (!customUri.isNullOrBlank()) {
                 val uri = Uri.parse(customUri)
-                context.contentResolver.openInputStream(uri)?.use { stream ->
-                    val bitmap = BitmapFactory.decodeStream(stream)
-                    if (bitmap != null) {
-                        wm.setBitmap(bitmap)
-                        bitmap.recycle()
-                        return@runCatching true
-                    }
+                val bitmap = decodeSafeWallpaperFromUri(uri, maxDimension = 2160)
+                if (bitmap != null) {
+                    wm.setBitmap(bitmap)
+                    bitmap.recycle()
+                    return@runCatching true
                 }
                 return@runCatching false
             }
 
             when (val asset = ThemeCatalog.wallpaperById(config.wallpaperId)) {
                 is WallpaperAsset.DrawableAsset -> {
-                    val bitmap = BitmapFactory.decodeResource(context.resources, asset.resId)
+                    val opts = BitmapFactory.Options().apply { inScaled = false }
+                    val bitmap = BitmapFactory.decodeResource(context.resources, asset.resId, opts)
                     if (bitmap != null) {
                         wm.setBitmap(bitmap)
                         bitmap.recycle()
@@ -262,6 +264,24 @@ class SystemLauncherRepository(private val context: Context) {
             }
         }.getOrDefault(false)
     }
+
+    private fun decodeSafeWallpaperFromUri(uri: Uri, maxDimension: Int): Bitmap? = runCatching {
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, boundsOpts)
+        }
+        val maxSide = maxOf(boundsOpts.outWidth, boundsOpts.outHeight)
+        var sample = 1
+        if (maxSide > maxDimension) {
+            while (maxSide / sample > maxDimension) {
+                sample *= 2
+            }
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, decodeOpts)
+        }
+    }.getOrNull()
 
     fun copyPhotoToInternalWallpaper(uri: Uri): String? = runCatching {
         val dir = context.filesDir

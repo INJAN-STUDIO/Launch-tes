@@ -85,16 +85,18 @@ class PinShortcutActivity : ComponentActivity() {
             null
         }
 
-        if (request == null || info == null || !request.isValid) {
+        val isValid = runCatching { request?.isValid == true }.getOrDefault(false)
+        if (request == null || info == null || !isValid) {
             finish()
             return
         }
         pinRequest = request
 
-        val label = info.shortLabel?.toString()?.takeIf { it.isNotBlank() }
-            ?: info.longLabel?.toString()?.takeIf { it.isNotBlank() }
-            ?: getString(R.string.pin_shortcut_default_label)
-        val sourcePkg = info.`package`.orEmpty()
+        val label = runCatching {
+            info.shortLabel?.toString()?.takeIf { it.isNotBlank() }
+                ?: info.longLabel?.toString()?.takeIf { it.isNotBlank() }
+        }.getOrNull() ?: getString(R.string.pin_shortcut_default_label)
+        val sourcePkg = runCatching { info.`package`.orEmpty() }.getOrDefault("")
         val sourceLabel = runCatching {
             val appInfo = packageManager.getApplicationInfo(sourcePkg, 0)
             packageManager.getApplicationLabel(appInfo).toString()

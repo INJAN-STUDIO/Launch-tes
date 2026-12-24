@@ -156,21 +156,23 @@ fun HomeFloatingDock(
                 val isSlotHovered = hoverDockIndex == index
                 val isPickedUp = draggingDockKey == app.uniqueKey
 
-                DraggableDockAppItem(
-                    app = app,
-                    config = config,
-                    iconSize = dockIconSize,
-                    lightFg = lightFg,
-                    polarizSpec = polarizIconMap[app.uniqueKey],
-                    isPickedUp = isPickedUp,
-                    isSlotHovered = isSlotHovered,
-                    onLaunch = { onLaunchApp(app) },
-                    onLongPressOnly = { onLongPressApp(app) },
-                    onStartDrag = { rootPos -> onStartDragFromDock(app, rootPos) },
-                    onUpdateDrag = onUpdateDrag,
-                    onEndDrag = onEndDrag,
-                    modifier = Modifier.weight(1f),
-                )
+                androidx.compose.runtime.key(app.uniqueKey) {
+                    DraggableDockAppItem(
+                        app = app,
+                        config = config,
+                        iconSize = dockIconSize,
+                        lightFg = lightFg,
+                        polarizSpec = polarizIconMap[app.uniqueKey],
+                        isPickedUp = isPickedUp,
+                        isSlotHovered = isSlotHovered,
+                        onLaunch = { onLaunchApp(app) },
+                        onLongPressOnly = { onLongPressApp(app) },
+                        onStartDrag = { rootPos -> onStartDragFromDock(app, rootPos) },
+                        onUpdateDrag = onUpdateDrag,
+                        onEndDrag = onEndDrag,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
     }

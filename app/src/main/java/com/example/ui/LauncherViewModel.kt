@@ -29,11 +29,15 @@ import com.example.data.ThemeCategory
 import com.example.data.WidgetType
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 data class LauncherUiState(
@@ -58,10 +62,24 @@ data class LauncherUiState(
             return config.pinnedPackages
                 .take(5)
                 .mapNotNull { entry ->
-                    installedApps.firstOrNull {
-                        it.uniqueKey == entry || (it.shortcut == null && it.packageName == entry)
-                    }
+                    // Match exact component uniqueKey first so apps sharing a package (e.g., Dialer & Contacts) stay distinct.
+                    installedApps.firstOrNull { it.uniqueKey == entry }
+                        ?: if ('/' !in entry) {
+                            installedApps.firstOrNull { it.shortcut == null && it.packageName == entry }
+                        } else {
+                            null
+                        }
                 }
+                .distinctBy { it.uniqueKey }
+        }
+
+    val recentApps: List<InstalledApp>
+        get() {
+            if (installedApps.isEmpty() || config.recentAppKeys.isEmpty()) return emptyList()
+            return config.recentAppKeys
+                .mapNotNull { key -> installedApps.firstOrNull { it.uniqueKey == key } }
+                .distinctBy { it.uniqueKey }
+                .take(5)
         }
 
     val homeApps: List<InstalledApp>
@@ -128,29 +146,39 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private var rawInstalledApps: List<InstalledApp> = emptyList()
     private var lastLoadedShortcutKeys: List<String> = emptyList()
+    private var refreshDebounceJob: Job? = null
+    private val prefsMutex = Mutex()
 
     private val _uiState = MutableStateFlow(LauncherUiState())
     val uiState: StateFlow<LauncherUiState> = _uiState.asStateFlow()
 
+    private fun scheduleRefresh(delayMs: Long = 350L) {
+        refreshDebounceJob?.cancel()
+        refreshDebounceJob = viewModelScope.launch {
+            delay(delayMs)
+            refreshSystemState()
+        }
+    }
+
     private val launcherAppsCallback = object : LauncherApps.Callback() {
         override fun onPackageRemoved(packageName: String, user: UserHandle) {
-            refreshSystemState()
+            scheduleRefresh()
         }
 
         override fun onPackageAdded(packageName: String, user: UserHandle) {
-            refreshSystemState()
+            scheduleRefresh()
         }
 
         override fun onPackageChanged(packageName: String, user: UserHandle) {
-            refreshSystemState()
+            scheduleRefresh()
         }
 
         override fun onPackagesAvailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) {
-            refreshSystemState()
+            scheduleRefresh()
         }
 
         override fun onPackagesUnavailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) {
-            refreshSystemState()
+            scheduleRefresh()
         }
 
         override fun onShortcutsChanged(packageName: String, shortcuts: MutableList<ShortcutInfo>, user: UserHandle) {
@@ -203,33 +231,47 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private fun rebuildMergedApps(pinnedShortcuts: List<PinnedShortcut>) {
         viewModelScope.launch {
-            val shortcutKeys = pinnedShortcuts.map { "${it.id}:${it.label}:${it.iconPath}" }
-            val shortcutApps = systemRepo.loadPinnedShortcutApps(pinnedShortcuts)
-            val merged = (rawInstalledApps + shortcutApps).sortedBy { it.label.lowercase() }
-            val iconMap = com.example.ui.components.buildPolarizIconMap(rawInstalledApps)
-            lastLoadedShortcutKeys = shortcutKeys
-            _uiState.update {
-                it.copy(
-                    installedApps = merged,
-                    polarizIconMap = iconMap,
-                    isLoadingApps = false,
-                    isDefaultLauncher = systemRepo.isDefaultHomeLauncher(),
-                )
+            runCatching {
+                val shortcutKeys = pinnedShortcuts.map { "${it.id}:${it.label}:${it.iconPath}" }
+                val shortcutApps = systemRepo.loadPinnedShortcutApps(pinnedShortcuts)
+                val merged = (rawInstalledApps + shortcutApps).sortedBy { it.label.lowercase() }
+                val iconMap = com.example.ui.components.buildPolarizIconMap(rawInstalledApps)
+                lastLoadedShortcutKeys = shortcutKeys
+                _uiState.update {
+                    it.copy(
+                        installedApps = merged,
+                        polarizIconMap = iconMap,
+                        isLoadingApps = false,
+                        isDefaultLauncher = runCatching { systemRepo.isDefaultHomeLauncher() }.getOrDefault(it.isDefaultLauncher),
+                    )
+                }
+            }.onFailure {
+                _uiState.update { state -> state.copy(isLoadingApps = false) }
             }
         }
     }
 
     fun refreshSystemState() {
         viewModelScope.launch {
-            val isDefault = systemRepo.isDefaultHomeLauncher()
-            _uiState.update { it.copy(isDefaultLauncher = isDefault, isLoadingApps = it.installedApps.isEmpty()) }
-            rawInstalledApps = systemRepo.loadInstalledApps()
-            rebuildMergedApps(_uiState.value.config.pinnedShortcuts)
+            runCatching {
+                val isDefault = runCatching { systemRepo.isDefaultHomeLauncher() }.getOrDefault(_uiState.value.isDefaultLauncher)
+                _uiState.update { it.copy(isDefaultLauncher = isDefault, isLoadingApps = it.installedApps.isEmpty()) }
+                rawInstalledApps = systemRepo.loadInstalledApps()
+                rebuildMergedApps(_uiState.value.config.pinnedShortcuts)
+            }.onFailure {
+                _uiState.update { state -> state.copy(isLoadingApps = false) }
+            }
         }
     }
 
     fun launchApp(app: InstalledApp) {
-        systemRepo.launchApp(app)
+        val launched = systemRepo.launchApp(app)
+        if (launched) {
+            updateConfig { current ->
+                val nextRecent = (listOf(app.uniqueKey) + current.recentAppKeys.filterNot { it == app.uniqueKey }).take(10)
+                current.copy(recentAppKeys = nextRecent)
+            }
+        }
     }
 
     fun openAppInfo(packageName: String) {
@@ -258,6 +300,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 homeFolders = current.homeFolders.map { folder ->
                     folder.copy(appKeys = folder.appKeys.filterNot { it == shortcut.uniqueKey })
                 },
+                recentAppKeys = current.recentAppKeys.filterNot { it == shortcut.uniqueKey },
             )
         }
     }
@@ -295,6 +338,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 existingHasSeededDefaultDock = current.hasSeededDefaultDock,
                 existingPinnedShortcuts = current.pinnedShortcuts,
                 existingHomeFolders = current.homeFolders,
+                existingRecentAppKeys = current.recentAppKeys,
             )
         }
         _uiState.update { it.copy(previewPreset = null) }
@@ -371,8 +415,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         updateConfig { it.copy(accentHex = hex) }
     }
 
-    private fun dockEntryKey(app: InstalledApp): String =
-        if (app.shortcut != null) app.uniqueKey else app.packageName
+    private fun dockEntryKey(app: InstalledApp): String = app.uniqueKey
 
     fun togglePinned(app: InstalledApp) {
         val currentDock = _uiState.value.dockApps.map(::dockEntryKey).distinct()
@@ -574,7 +617,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             }
             val updatedDock = if (removeFromDock) {
                 val entry = dockEntryKey(app)
-                current.pinnedPackages.filterNot { it == entry }
+                current.pinnedPackages.filterNot { it == entry || (app.shortcut == null && it == app.packageName && '/' !in it) }
             } else {
                 current.pinnedPackages
             }
@@ -986,7 +1029,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val next = transform(_uiState.value.config)
         _uiState.update { it.copy(config = next) }
         viewModelScope.launch {
-            prefsRepo.saveConfig(next)
+            prefsMutex.withLock {
+                prefsRepo.saveConfig(next)
+            }
         }
     }
 }

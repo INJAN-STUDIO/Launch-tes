@@ -269,6 +269,8 @@ fun SystemWidgetCard(
         return
     }
 
+    var lastSentSize by remember(widget.appWidgetId) { mutableStateOf<Pair<Int, Int>?>(null) }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -303,9 +305,13 @@ fun SystemWidgetCard(
                 if (view is AppWidgetHostView && widthDp != null && heightDp != null) {
                     val w = widthDp.value.toInt().coerceAtLeast(60)
                     val h = heightDp.value.toInt().coerceAtLeast(60)
-                    runCatching {
-                        @Suppress("DEPRECATION")
-                        view.updateAppWidgetSize(null, w, h, w, h)
+                    val nextSize = w to h
+                    if (lastSentSize != nextSize) {
+                        lastSentSize = nextSize
+                        runCatching {
+                            @Suppress("DEPRECATION")
+                            view.updateAppWidgetSize(null, w, h, w, h)
+                        }
                     }
                 }
             },

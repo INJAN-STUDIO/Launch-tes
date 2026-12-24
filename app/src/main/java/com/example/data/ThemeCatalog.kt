@@ -203,6 +203,7 @@ object ThemeCatalog {
         existingHasSeededDefaultDock: Boolean = false,
         existingPinnedShortcuts: List<PinnedShortcut> = emptyList(),
         existingHomeFolders: List<HomeFolder> = emptyList(),
+        existingRecentAppKeys: List<String> = emptyList(),
     ): LauncherConfig =
         LauncherConfig(
             activeThemeId = preset.id,
@@ -227,5 +228,6 @@ object ThemeCatalog {
             hasSeededDefaultDock = existingHasSeededDefaultDock,
             pinnedShortcuts = existingPinnedShortcuts,
             homeFolders = existingHomeFolders,
+            recentAppKeys = existingRecentAppKeys.distinct().take(10),
         )
 }

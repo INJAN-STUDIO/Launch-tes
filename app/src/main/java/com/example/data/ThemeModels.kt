@@ -184,6 +184,7 @@ data class LauncherConfig(
     val hasSeededDefaultDock: Boolean = false,
     val pinnedShortcuts: List<PinnedShortcut> = emptyList(),
     val homeFolders: List<HomeFolder> = emptyList(),
+    val recentAppKeys: List<String> = emptyList(),
 )
 
 data class InstalledApp(

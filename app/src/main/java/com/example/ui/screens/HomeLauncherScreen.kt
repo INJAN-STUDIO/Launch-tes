@@ -649,7 +649,7 @@ fun HomeLauncherScreen(
             HorizontalPager(
                 state = pagerState,
                 userScrollEnabled = activeDrag == null && editingWidgetId == null && openFolderId == null,
-                beyondViewportPageCount = 5,
+                beyondViewportPageCount = 1,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
@@ -1048,10 +1048,7 @@ fun HomeLauncherScreen(
     // Long-press app quick actions bottom sheet
     val selected = actionApp
     if (selected != null) {
-        val isPinned = uiState.dockApps.any {
-            if (selected.shortcut != null) it.uniqueKey == selected.uniqueKey
-            else it.shortcut == null && it.packageName == selected.packageName
-        }
+        val isPinned = uiState.dockApps.any { it.uniqueKey == selected.uniqueKey }
         val placedShortcut = config.homeShortcuts.firstOrNull { it.uniqueKey == selected.uniqueKey }
         AppQuickActionsSheet(
             app = selected,

@@ -91,8 +91,8 @@ fun WallpaperBackdrop(
         } else {
             when (val asset = ThemeCatalog.wallpaperById(config.wallpaperId)) {
                 is WallpaperAsset.DrawableAsset -> {
-                    Image(
-                        painter = painterResource(id = asset.resId),
+                    AsyncImage(
+                        model = asset.resId,
                         contentDescription = asset.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
