@@ -22,6 +22,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -62,7 +63,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -403,19 +406,25 @@ private fun PolarizSettingsWindow(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(PolarizCyan.copy(alpha = 0.85f)))
-                Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(PolarizCyan.copy(alpha = 0.60f)))
-                Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(PolarizCyan.copy(alpha = 0.40f)))
+                Image(
+                    painter = painterResource(id = R.drawable.img_launcher_icon),
+                    contentDescription = stringResource(R.string.app_name),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(percent = 28))
+                        .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(percent = 28)),
+                )
+                Text(
+                    text = stringResource(R.string.app_name),
+                    fontFamily = SpaceGroteskFontFamily,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                )
             }
-            Text(
-                text = stringResource(R.string.app_name),
-                fontFamily = SpaceGroteskFontFamily,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White,
-            )
             IconButton(
                 onClick = onCloseToHome,
                 modifier = Modifier.testTag("settings_close_to_home"),

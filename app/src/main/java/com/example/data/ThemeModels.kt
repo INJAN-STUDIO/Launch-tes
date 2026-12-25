@@ -52,6 +52,7 @@ enum class ThemeCategory(val label: String) {
     LIGHT("Light"),
     MINIMAL("Minimal"),
     GLASS("Glass"),
+    VIBRANT("Vibrant"),
 }
 
 sealed interface WallpaperAsset {

@@ -105,7 +105,7 @@
     <string name="system_quickstart_title">Quick Start</string>
     <string name="system_quickstart_progress">%1$d of 3 ready</string>
     <string name="system_step_theme_title">Pick a Theme</string>
-    <string name="system_step_theme_desc">Active: %1$s — tap to browse all 6 packs</string>
+    <string name="system_step_theme_desc">Active: %1$s — tap to browse all themes</string>
     <string name="system_step_wallpaper_title">Apply Wallpaper</string>
     <string name="system_step_wallpaper_desc">Sync the active wallpaper to Android</string>
     <string name="system_step_wallpaper_done">Wallpaper synced to your device</string>
