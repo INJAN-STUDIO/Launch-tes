@@ -314,7 +314,7 @@ fun FullScreenAppMenu(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(24.dp))
+                                .clip(RoundedCornerShape(20.dp))
                                 .background(
                                     Brush.verticalGradient(
                                         colors = listOf(
@@ -331,27 +331,27 @@ fun FullScreenAppMenu(
                                             Color.White.copy(alpha = 0.14f),
                                         ),
                                     ),
-                                    shape = RoundedCornerShape(24.dp),
+                                    shape = RoundedCornerShape(20.dp),
                                 )
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
                                 .testTag("drawer_recent_dock"),
                         ) {
                             Text(
                                 text = stringResource(R.string.drawer_recent_title).uppercase(),
                                 fontFamily = PlusJakartaSansFontFamily,
-                                fontSize = 10.sp,
-                                letterSpacing = 1.2.sp,
+                                fontSize = 9.sp,
+                                letterSpacing = 1.1.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = PolarizCyan.copy(alpha = 0.88f),
-                                modifier = Modifier.padding(start = 6.dp, bottom = 6.dp),
+                                modifier = Modifier.padding(start = 6.dp, bottom = 2.dp),
                             )
-                            val recentIconSize = (uiState.config.iconSizeDp - 4f).coerceIn(46f, 54f).dp
+                            val recentIconSize = (uiState.config.iconSizeDp - 12f).coerceIn(38f, 44f).dp
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                repeat(5) { index ->
+                                repeat(4) { index ->
                                     val recentApp = recentApps.getOrNull(index)
                                     Box(
                                         modifier = Modifier.weight(1f),
@@ -363,7 +363,8 @@ fun FullScreenAppMenu(
                                                     app = recentApp,
                                                     uiState = uiState,
                                                     iconSize = recentIconSize,
-                                                    showLabel = uiState.config.showLabels,
+                                                    showLabel = false,
+                                                    tileVerticalPadding = 0.dp,
                                                     onLaunch = {
                                                         focusManager.clearFocus()
                                                         onLaunchApp(recentApp)
@@ -425,6 +426,7 @@ private fun DraggableMenuAppTile(
     onUpdateDrag: (Offset) -> Unit,
     onEndDrag: () -> Unit,
     showLabel: Boolean = uiState.config.showLabels,
+    tileVerticalPadding: androidx.compose.ui.unit.Dp = 4.dp,
 ) {
     val haptics = LocalHapticFeedback.current
     var pressed by remember { mutableStateOf(false) }
@@ -528,7 +530,8 @@ private fun DraggableMenuAppTile(
                     }
                 }
             }
-            .padding(vertical = 4.dp)
+            .heightIn(min = 48.dp)
+            .padding(vertical = tileVerticalPadding)
             .testTag("drawer_app_${app.packageName}"),
         contentAlignment = Alignment.Center,
     ) {

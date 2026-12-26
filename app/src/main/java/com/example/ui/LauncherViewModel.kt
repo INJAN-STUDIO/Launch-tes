@@ -79,7 +79,7 @@ data class LauncherUiState(
             return config.recentAppKeys
                 .mapNotNull { key -> installedApps.firstOrNull { it.uniqueKey == key } }
                 .distinctBy { it.uniqueKey }
-                .take(5)
+                .take(4)
         }
 
     val homeApps: List<InstalledApp>
